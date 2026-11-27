@@ -1,0 +1,2 @@
+ALTER TABLE "secret_cli_tokens" ADD COLUMN "scopes" text[] DEFAULT '{secrets}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "secret_device_codes" ADD COLUMN "scopes" text[] DEFAULT '{secrets}'::text[] NOT NULL;
