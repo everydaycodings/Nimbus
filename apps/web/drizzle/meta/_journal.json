@@ -505,6 +505,13 @@
       "when": 1797800000000,
       "tag": "0071_virus_scanning",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797900000000,
+      "tag": "0072_photo_meta",
+      "breakpoints": true
     }
   ]
 }

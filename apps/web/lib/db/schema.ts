@@ -13,6 +13,8 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  real,
+  smallint,
   text,
   timestamp,
   unique,
@@ -198,6 +200,18 @@ export const fileVersions = pgTable(
     width: integer("width"),
     height: integer("height"),
     gpsChecked: boolean("gps_checked").notNull().default(false),
+    // Phase P2: the UTC offset the picture was taken in (minutes), a 1-5 rating, a description, where each
+    // effective value (takenAt, lat/lng, rating) came from ("exif" < "xmp" < "sidecar" < "user"; see
+    // @nimbus/shared/photo-meta mayOverwrite), whether its .xmp sibling was looked for, and the geoPlaces row
+    // nearest its GPS (0: none within range, null: not looked up yet).
+    tzOffset: integer("tz_offset"),
+    rating: smallint("rating"),
+    description: text("description"),
+    dateSource: text("date_source"),
+    gpsSource: text("gps_source"),
+    ratingSource: text("rating_source"),
+    xmpChecked: boolean("xmp_checked").notNull().default(false),
+    placeId: integer("place_id"),
     smart: text("smart").array(),
     // Phase 20: what the AI service has handled for this version: "faces" and
     // "clip:<model>". A version without the mark is in that feature's backlog.
@@ -222,6 +236,22 @@ export const fileVersions = pgTable(
       .on(t.scannedAt)
       .where(sql`${t.scanState} = 'infected'`),
   ]
+)
+
+// GeoNames cities1000 (places of 1,000+ people), loaded by scripts/geonames.ts. id is the geonameid.
+export const geoPlaces = pgTable(
+  "geo_places",
+  {
+    id: integer("id").primaryKey(),
+    name: text("name").notNull(),
+    admin1: text("admin1"),
+    country: text("country").notNull(),
+    cc: text("cc").notNull(),
+    lat: real("lat").notNull(),
+    lng: real("lng").notNull(),
+    population: integer("population").notNull().default(0),
+  },
+  (t) => [index("geo_places_lat_lng_idx").on(t.lat, t.lng)]
 )
 
 export const TAG_COLORS = [
@@ -913,6 +943,8 @@ export const settings = pgTable(
     passwordPolicy: jsonb("password_policy").$type<PasswordPolicy>(),
     // Photos map (Places): the tile style URL goes to a third party by default.
     mapEnabled: boolean("map_enabled").notNull().default(true),
+    // When the place names (GeoNames) were last loaded; null: never.
+    geonamesAt: timestamp("geonames_at", { withTimezone: true }),
     mapStyleUrl: text("map_style_url")
       .notNull()
       .default("https://tiles.openfreemap.org/styles/liberty"),

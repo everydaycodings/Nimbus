@@ -3,6 +3,8 @@
 // DateTimeOriginal, then DateTimeDigitized, then DateTime.
 // ponytail: EXIF times have no zone, so they're read as UTC; use OffsetTimeOriginal if that ever shows a day wrong.
 
+import { parseOffset } from "@nimbus/shared/photo-meta"
+
 const EXIF_IFD = 0x8769
 const WANTED = [0x9003, 0x9004, 0x0132]
 
@@ -18,13 +20,17 @@ export function parseExifDate(s: string): Date | null {
     : null
 }
 
-export function exifTakenAt(exif: Uint8Array): Date | null {
+export const exifTakenAt = (exif: Uint8Array) => exifTimes(exif).taken
+
+// The time and, when the camera wrote it (OffsetTimeOriginal, 0x9011), the UTC offset in minutes it was taken in.
+export function exifTimes(exif: Uint8Array): { taken: Date | null; offset: number | null } {
   const v = new DataView(exif.buffer, exif.byteOffset, exif.byteLength)
   let base = 0
   if (exif.length > 6 && exif[0] === 0x45 && exif[1] === 0x78) base = 6
-  if (exif.length < base + 8) return null
+  const none = { taken: null, offset: null }
+  if (exif.length < base + 8) return none
   const le = exif[base] === 0x49
-  if (!le && exif[base] !== 0x4d) return null
+  if (!le && exif[base] !== 0x4d) return none
   const u16 = (o: number) => v.getUint16(base + o, le)
   const u32 = (o: number) => v.getUint32(base + o, le)
   const inside = (o: number, n: number) => o >= 0 && base + o + n <= exif.length
@@ -48,7 +54,7 @@ export function exifTakenAt(exif: Uint8Array): Date | null {
     const at = e.get(tag)
     const n = e.get(-tag)
     if (at === undefined || !n || !inside(at, n)) return null
-    return new TextDecoder().decode(exif.subarray(base + at, base + at + n))
+    return new TextDecoder().decode(exif.subarray(base + at, base + at + n)).replace(/\0+$/, "")
   }
 
   const ifd0 = entries(u32(4))
@@ -56,9 +62,9 @@ export function exifTakenAt(exif: Uint8Array): Date | null {
   for (const tag of WANTED) {
     const s = text(tag === 0x0132 ? ifd0 : sub, tag)
     const d = s && parseExifDate(s)
-    if (d) return d
+    if (d) return { taken: d, offset: parseOffset(text(sub, 0x9011) ?? "") }
   }
-  return null
+  return none
 }
 
 // Where a photo was taken: the GPS IFD (0x8825) tags 1-4, degrees/minutes/seconds as

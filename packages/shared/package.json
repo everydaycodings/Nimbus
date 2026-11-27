@@ -9,6 +9,7 @@
     "./api": "./api.ts",
     "./scan": "./scan.ts",
     "./photos": "./photos.ts",
+    "./photo-meta": "./photo-meta.ts",
     "./comments": "./comments.ts",
     "./exif-write": "./exif-write.ts",
     "./image-edit": "./image-edit.ts",

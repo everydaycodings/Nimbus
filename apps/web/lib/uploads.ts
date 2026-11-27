@@ -211,6 +211,20 @@ export async function addVersion(
       number: sql`(select coalesce(max(number), 0) + 1 from file_versions where node_id = ${nodeId})`,
     })
     .returning({ id: fileVersions.id, number: fileVersions.number })
+  // What the owner set by hand (date, place, rating) stays on the file in its newer versions.
+  await tx.execute(sql`update file_versions v set
+    taken_at = case when p.date_source = 'user' then p.taken_at else v.taken_at end,
+    tz_offset = case when p.date_source = 'user' then p.tz_offset else v.tz_offset end,
+    date_source = case when p.date_source = 'user' then 'user' else v.date_source end,
+    lat = case when p.gps_source = 'user' then p.lat else v.lat end,
+    lng = case when p.gps_source = 'user' then p.lng else v.lng end,
+    place_id = case when p.gps_source = 'user' then p.place_id else v.place_id end,
+    gps_source = case when p.gps_source = 'user' then 'user' else v.gps_source end,
+    rating = case when p.rating_source = 'user' then p.rating else v.rating end,
+    rating_source = case when p.rating_source = 'user' then 'user' else v.rating_source end,
+    description = coalesce(v.description, p.description)
+    from (select * from file_versions where node_id = ${nodeId} and id <> ${row.id} order by number desc limit 1) p
+    where v.id = ${row.id}`)
   // Vault files are encrypted, so there is nothing to scan.
   if (!seen && !v.scanState && !v.encKey) {
     const [s] = await tx.select({ on: settings.avEnabled }).from(settings)

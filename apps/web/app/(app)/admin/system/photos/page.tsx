@@ -1,25 +1,30 @@
 import {
   AdminPage,
+  Section,
   SettingRow,
   SettingsForm,
   resettable,
 } from "@/components/admin/setting"
+import { SubmitButton } from "@/components/submit-button"
 import { Input } from "@/components/ui/input"
+import { db } from "@/lib/db"
+import { geoPlaces } from "@/lib/db/schema"
 import { getSettings } from "@/lib/signup"
-import { setMap } from "../../actions"
+import { refreshPlaceNames, setMap } from "../../actions"
 
-export const metadata = { title: "Photos map · Admin · Nimbus" }
+export const metadata = { title: "Photos · Admin · Nimbus" }
 
 const CHECK = "size-4 shrink-0 accent-primary self-start sm:self-end"
 
 export default async function PhotosAdminPage() {
   const s = await getSettings()
   const reset = resettable(s)
+  const places = await db.$count(geoPlaces)
 
   return (
     <AdminPage
-      title="Photos map"
-      description="The Places map shows each member's own photos that have a location. Locations stay on this server; only the map tiles come from outside."
+      title="Photos"
+      description="The Places map shows each member's own photos that have a location, and place names (Ooty, Tamil Nadu, India) come from a list kept on this server. Locations stay on this server; only the map tiles come from outside."
     >
       <SettingsForm action={setMap}>
         <SettingRow
@@ -65,6 +70,26 @@ export default async function PhotosAdminPage() {
           />
         </SettingRow>
       </SettingsForm>
+      <Section>
+        <SettingRow
+          id="place-names"
+          label="Place names"
+          hint={
+            places
+              ? `${places.toLocaleString()} places (GeoNames, towns of 1,000 people or more). Last refreshed ${s.geonamesAt ? s.geonamesAt.toLocaleDateString() : "never"}. Each photo with a location gets its nearest place within about 50 km.`
+              : "Not loaded yet. The worker downloads the list from download.geonames.org when it starts, so it needs internet access once. If this stays empty, check the worker log, then press Refresh."
+          }
+          tip={{
+            does: "Downloads the GeoNames list of towns again and names photos by it.",
+            affects: "City names in photo details, search, Places and memory titles. Photos are not changed.",
+            default: "Loaded once, on the first worker start",
+          }}
+        >
+          <form action={refreshPlaceNames}>
+            <SubmitButton variant="outline">Refresh place names</SubmitButton>
+          </form>
+        </SettingRow>
+      </Section>
     </AdminPage>
   )
 }

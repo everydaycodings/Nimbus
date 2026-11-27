@@ -272,7 +272,48 @@ export type Details = {
   contents: { folders: number; files: number; bytes: number } | null
   /** Number of shares; null unless I own it. */
   shares: number | null
+  /** Date, place and rating of my own photo (owner only; null otherwise). Older servers omit it. */
+  photo: PhotoMeta | null
 }
+
+/** A photo's date taken (wall-clock time written as UTC), the UTC offset it was taken in (minutes), rating 1-5, description,
+ * where date, location and rating came from ("exif" | "xmp" | "sidecar" | "user"), its position and place name. Owner only. */
+export type PhotoMeta = {
+  takenAt: string | null
+  tzOffset: number | null
+  rating: number | null
+  description: string | null
+  dateSource: string | null
+  gpsSource: string | null
+  lat: number | null
+  lng: number | null
+  place: { city: string; admin1: string | null; country: string } | null
+}
+/** `PATCH /photos/meta` (owner only, my own photos): one of `takenAt` (ISO, wall-clock as UTC) or `shiftMinutes`; `tzOffset`
+ * minutes; `lat` + `lng` or `clearLocation`; `rating` 1-5 (0 clears). Answers { updated }. */
+export type PhotoMetaRequest = {
+  ids: string[]
+  takenAt?: string
+  shiftMinutes?: number
+  tzOffset?: number | null
+  lat?: number
+  lng?: number
+  clearLocation?: boolean
+  rating?: number
+}
+export type PhotoMetaResponse = { updated: number }
+/** `GET /photos/places/cities`: my photos by country, then city (biggest first); `cover` is the newest photo there.
+ * Photos of one city: `GET /photos?place=<placeId>`. */
+export type CityPlaces = {
+  cc: string
+  country: string
+  count: number
+  cities: { placeId: number; city: string; admin1: string | null; count: number; cover: { id: string; version: string | null; thumb: string | null } }[]
+}
+export type CitiesResponse = { countries: CityPlaces[] }
+/** `GET /photos/trips`: runs of 15+ photos in one city away from home within 14 days; `ids` go to an album. */
+export type TripSuggestion = { city: string; from: string; to: string; ids: string[] }
+export type TripsResponse = { trips: TripSuggestion[] }
 
 // ---- File operations ----
 
@@ -973,7 +1014,7 @@ export type MapConfig = { enabled: boolean; styleUrl: string }
 export type SmartGroup = "screenshots" | "documents" | "receipts" | "videos"
 
 /** `GET /photos/memories?date=YYYY-MM-DD` (the client's today): this month and day in past years, newest year first. Hidden ones left out. */
-export type MemoryYear = { year: number; yearsAgo: number; items: PhotoItem[] }
+export type MemoryYear = { year: number; yearsAgo: number; items: PhotoItem[]; /** The city most of them were taken in ("Ooty, 2023"); missing when no place is known. */ place?: string }
 export type MemoriesResponse = {
   date: string
   years: MemoryYear[]

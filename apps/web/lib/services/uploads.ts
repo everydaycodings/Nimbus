@@ -5,6 +5,7 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
 import { fileVersions, nodes } from "@/lib/db/schema"
 import { addToNamedAlbum } from "@/lib/services/albums"
+import { applyMeta } from "@/lib/photo-meta"
 import { accessOne, atLeast, folderOwner, viewable } from "@/lib/access"
 import { recordOne } from "@/lib/activity"
 import { getPath, markOpened, openableFile, UUID } from "@/lib/files"
@@ -284,18 +285,12 @@ export async function finishUpload(
   if (done.nodeId && !done.vault && !done.transfer) {
     await markOpened(me.id, done.nodeId)
     const { meta, album } = extra ?? {}
-    // takenAt wins over EXIF (derive only fills an empty one). gps_checked stays false so the
-    // worker still reads pixel size and smart groups.
-    // ponytail: if the worker runs after this it rewrites lat/lng from EXIF (null when none), so a
-    // sidecar-only position can be lost; P2's source ranking fixes that (derive.ts is not touched here).
-    if (done.versionId && meta && (meta.takenAt || meta.lat != null))
-      await db
-        .update(fileVersions)
-        .set({
-          ...(meta.takenAt ? { takenAt: new Date(meta.takenAt) } : {}),
-          ...(meta.lat != null && meta.lng != null ? { lat: meta.lat, lng: meta.lng } : {}),
-        })
+    // A sidecar (Google Takeout) beats EXIF and XMP, and never a date or place set by hand.
+    if (done.versionId && meta && (meta.takenAt || meta.lat != null || meta.description)) {
+      const [own] = await db.select({ id: fileVersions.id }).from(fileVersions)
         .where(and(eq(fileVersions.id, done.versionId), eq(fileVersions.uploadedBy, me.id)))
+      if (own) await applyMeta(db.$client, own.id, { ...meta, takenAt: meta.takenAt ? new Date(meta.takenAt) : null }, "sidecar")
+    }
     if (album) await addToNamedAlbum(me, album, done.nodeId).catch(() => {})
     if (
       done.versionId &&

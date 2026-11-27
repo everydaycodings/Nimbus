@@ -2,10 +2,13 @@
 // uploads queue a "derive" job (lib/redis.ts enqueueDerive), and the minute
 // sweep catches the rest. Runs in npm run worker, beside the indexer.
 import { execFile } from "node:child_process"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { promisify } from "node:util"
 import sharp from "sharp"
 
-import { exifGps, exifTakenAt } from "../lib/exif.ts"
+import { exifGps, exifTimes } from "../lib/exif.ts"
 import {
   IMAGE,
   MEDIA_MIME_RE,
@@ -16,7 +19,10 @@ import {
   isRaw,
   previewKind,
 } from "../lib/file-rules.ts"
+import { applyMeta } from "../lib/photo-meta.ts"
+import { readXmp } from "../lib/xmp.ts"
 import { toJpeg } from "../lib/image-preview.ts"
+import { nearestPlace } from "@nimbus/shared/photo-meta"
 import { nice } from "../lib/nice.ts"
 import { previewKey } from "../lib/playback-rules.ts"
 import { rawTags } from "../lib/raw-preview.ts"
@@ -159,13 +165,14 @@ export async function exifMisses() {
     order by v.created_at desc limit 50`
   for (const f of rows) {
     let taken: Date | null = null
+    let offset: number | null = null
     let gps: { lat: number; lng: number } | null = null
     let width: number | null = null
     let height: number | null = null
     if (isRaw(f.name) && Number(f.size) > 0) {
       // sharp can't read RAW; exiftool can. ponytail: the first 8 MB only, so a file with its tags at the end keeps the upload time.
       try {
-        ;({ taken, gps, width, height } = await rawTags(await read(f.key, Math.min(Number(f.size), 8 * 1024 ** 2)), f.name))
+        ;({ taken, offset, gps, width, height } = await rawTags(await read(f.key, Math.min(Number(f.size), 8 * 1024 ** 2)), f.name))
       } catch (e) {
         const err = e as Error
         if (err.name !== "NoSuchKey") {
@@ -177,7 +184,7 @@ export async function exifMisses() {
       try {
         const head = await read(f.key, Math.min(Number(f.size), 512 * 1024))
         const meta = await sharp(head, { limitInputPixels: false }).metadata()
-        taken = meta.exif ? exifTakenAt(meta.exif) : null
+        ;({ taken, offset } = meta.exif ? exifTimes(meta.exif) : { taken: null, offset: null })
         gps = meta.exif ? exifGps(meta.exif) : null
         // EXIF orientation 5-8 turns the picture on its side.
         const turned = (meta.orientation ?? 1) >= 5
@@ -207,8 +214,10 @@ export async function exifMisses() {
         select body from node_content where version_id = ${f.id} and ocr_failed is null and source = 'ocr'`
       ).map((c) => ocrGroups(c.body))[0] ??
       null
+    // EXIF is the lowest source: it never replaces an XMP, sidecar or user value, and no GPS keeps what is there.
+    await applyMeta(sql, f.id, { takenAt: taken, tzOffset: offset, ...gps }, "exif")
     await sql`update file_versions set
-      taken_at = coalesce(taken_at, ${taken ?? f.created}), lat = ${gps?.lat ?? null}, lng = ${gps?.lng ?? null},
+      taken_at = coalesce(taken_at, ${taken ?? f.created}),
       width = ${width}, height = ${height}, smart = ${smart}::text[], gps_checked = true
       where id = ${f.id}`
   }
@@ -233,6 +242,78 @@ export async function hashMisses() {
       if (err.name === "NoSuchKey") unhashable.add(v.id)
       else console.error(`hash ${v.id}: ${err.message}`)
     }
+  }
+  return rows.length
+}
+
+// The owner's personal tag with this name (made when missing), applied to the node.
+async function tagNode(ownerId: string, nodeId: string, name: string) {
+  await sql`insert into tags (owner_id, name, color) values (${ownerId}, ${name}, 'gray') on conflict do nothing`
+  await sql`insert into node_tags (node_id, tag_id)
+    select ${nodeId}, id from tags where owner_id = ${ownerId} and lower(name) = lower(${name}) on conflict do nothing`
+}
+
+// For up to 50 current photo versions a sweep that haven't been checked: an .xmp sidecar next to the photo gives its
+// date + zone, GPS, rating (1-5), description and keywords (the owner's tags). Read only, never written back; XMP
+// outranks EXIF and loses to a sidecar from Takeout or the user's own edit (lib/photo-meta applyMeta).
+// An .xmp uploaded or changed in the last 2 minutes sends its photo through again.
+// ponytail: 50 photos whose sidecar keeps failing (exiftool down) are retried first every sweep; the reset scans nodes by name, so a library with millions of files wants an index on (parent_id, lower(name)).
+export async function xmpMisses() {
+  await sql`update file_versions v set xmp_checked = false
+    from nodes n, nodes x
+    where v.xmp_checked and v.id = n.current_version_id and x.kind = 'file' and x.trashed_at is null
+      and x.updated_at > now() - interval '2 minutes' and x.name ~* '\\.xmp$'
+      and x.owner_id = n.owner_id and x.parent_id is not distinct from n.parent_id and n.vault_id is null
+      and lower(x.name) in (lower(n.name) || '.xmp', lower(regexp_replace(n.name, '\\.[^.]+$', '')) || '.xmp')`
+  const rows = await sql<{ id: string; node: string; owner: string; xkey: string | null; xsize: string | null }[]>`
+    select v.id, n.id as node, n.owner_id as owner, x.s3_key as xkey, x.size as xsize
+    from file_versions v
+    join nodes n on n.id = v.node_id and n.current_version_id = v.id
+    left join lateral (
+      select s.s3_key, s.size from nodes s
+      where s.kind = 'file' and s.trashed_at is null and s.owner_id = n.owner_id and s.parent_id is not distinct from n.parent_id
+        and lower(s.name) in (lower(n.name) || '.xmp', lower(regexp_replace(n.name, '\\.[^.]+$', '')) || '.xmp')
+      order by lower(s.name) = lower(n.name) || '.xmp' desc limit 1) x on true
+    where v.xmp_checked = false and v.enc_key is null and n.vault_id is null and n.trashed_at is null
+      and (n.name ~* ${MEDIA_NAME_RE} or (v.mime ~ ${MEDIA_MIME_RE} and n.name !~* ${NOT_MEDIA_NAME_RE}))
+    order by v.created_at desc limit 50`
+  for (const f of rows) {
+    if (f.xkey && Number(f.xsize) > 0 && Number(f.xsize) <= 2 * 1024 ** 2) {
+      const dir = await mkdtemp(join(tmpdir(), "nimbus-xmp-"))
+      try {
+        await writeFile(join(dir, "s.xmp"), await read(f.xkey, Number(f.xsize)))
+        const x = await readXmp(join(dir, "s.xmp"))
+        await applyMeta(sql, f.id, { takenAt: x.taken, tzOffset: x.offset, ...x.gps, rating: x.rating, description: x.description }, "xmp")
+        for (const k of x.keywords) await tagNode(f.owner, f.node, k)
+      } catch (e) {
+        const err = e as Error
+        if (err.name !== "NoSuchKey") {
+          console.error(`xmp ${f.id}: ${err.message}`)
+          continue
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+    await sql`update file_versions set xmp_checked = true where id = ${f.id}`
+  }
+  return rows.length
+}
+
+// Gives up to 50 current versions with GPS the nearest GeoNames place (half a degree around the point), or 0 when there is none.
+// An empty place list (not loaded yet) leaves them alone, so they look again once it is.
+export async function geocodeMisses() {
+  const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from (select 1 from geo_places limit 1) t`
+  if (!n) return 0
+  const rows = await sql<{ id: string; lat: number; lng: number }[]>`
+    select v.id, v.lat, v.lng from file_versions v join nodes n on n.current_version_id = v.id
+    where v.place_id is null and v.lat is not null and v.lng is not null and n.vault_id is null
+    order by v.created_at desc limit 50`
+  for (const v of rows) {
+    const near = await sql<{ id: number; lat: number; lng: number }[]>`
+      select id, lat, lng from geo_places
+      where lat between ${v.lat - 0.5} and ${v.lat + 0.5} and lng between ${v.lng - 0.5} and ${v.lng + 0.5}`
+    await sql`update file_versions set place_id = ${nearestPlace(v.lat, v.lng, near)?.id ?? 0} where id = ${v.id}`
   }
   return rows.length
 }

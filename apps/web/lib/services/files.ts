@@ -32,6 +32,7 @@ import type { SystemKind } from "@nimbus/shared/api"
 import { recordOne } from "@/lib/activity"
 import { getFolder, getPath, markOpened, UUID } from "@/lib/files"
 import { checkStorage } from "@/lib/quota"
+import { photoMeta } from "@/lib/services/photo-meta"
 import type { Me } from "@/lib/session"
 import { restoreNode } from "@/lib/tree"
 import {
@@ -233,6 +234,7 @@ export async function getDetails(me: Me, id: string) {
       bytes: Number(contents.bytes),
     },
     shares: mine ? shareCount : null,
+    photo: mine && row.kind === "file" && row.version ? await photoMeta(row.version) : null,
   }
 }
 

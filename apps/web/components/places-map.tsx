@@ -6,6 +6,7 @@ import type { GeoJSONSource, Map as MapLibre, Marker } from "maplibre-gl"
 import { useEffect, useRef, useState } from "react"
 
 import { getPlaceItems, getPlaces } from "@/app/(app)/photo-actions"
+import { PlacesCities } from "@/components/places-cities"
 import { PhotoChips } from "@/components/photos-timeline"
 import { canEditItem, Previewer } from "@/components/previewer"
 import { Thumb } from "@/components/thumb"
@@ -189,6 +190,8 @@ export function PlacesMap({ styleUrl }: { styleUrl: string }) {
           </div>
         </div>
       ) : (
+        <div className="flex min-h-96 flex-1 flex-col gap-4 lg:flex-row">
+        <PlacesCities className="max-h-64 lg:max-h-none lg:w-72 lg:shrink-0" />
         <div className="relative isolate min-h-96 flex-1 overflow-hidden rounded-xl border bg-muted/30" data-testid="places-map">
           {/* maplibre's CSS makes its container position: relative, so the box sizes it from outside. */}
           <div className="absolute inset-0">
@@ -227,6 +230,7 @@ export function PlacesMap({ styleUrl }: { styleUrl: string }) {
               </ul>
             </aside>
           )}
+        </div>
         </div>
       )}
       <Previewer

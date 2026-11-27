@@ -635,6 +635,13 @@ export async function setMap(form: FormData) {
   revalidatePath("/", "layout")
 }
 
+// Downloads the GeoNames place list again (the worker does it; a few seconds to a minute).
+export async function refreshPlaceNames() {
+  await requireAdmin()
+  await enqueue("geonames-refresh", {})
+  revalidatePath("/admin/system/photos")
+}
+
 // The worker picks these up within a minute. Blank size: the 200 MB default.
 export async function setDerive(form: FormData) {
   await requireAdmin()

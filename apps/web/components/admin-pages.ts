@@ -121,7 +121,7 @@ export const ADMIN_GROUPS: { title: string; pages: AdminPage[] }[] = [
       { href: "/admin/system/ocr", label: "Media processing", icon: ScanIcon },
       { href: "/admin/system/virus-scanning", label: "Virus scanning", icon: ShieldCheckIcon },
       { href: "/admin/system/ai", label: "AI features", icon: SparkleIcon },
-      { href: "/admin/system/photos", label: "Photos map", icon: MapTrifoldIcon },
+      { href: "/admin/system/photos", label: "Photos", icon: MapTrifoldIcon },
       { href: "/admin/system/documents", label: "Documents", icon: FilesIcon },
       {
         href: "/admin/system/appearance",
@@ -626,6 +626,12 @@ export const ADMIN_SETTINGS: {
     label: "Photos map",
     href: "/admin/system/photos",
     keywords: "places map photos location gps tiles openstreetmap",
+  },
+  {
+    id: "place-names",
+    label: "Place names (GeoNames)",
+    href: "/admin/system/photos",
+    keywords: "places city country geonames geocoding reverse refresh download offline",
   },
   {
     id: "map-style",

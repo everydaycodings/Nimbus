@@ -14,7 +14,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { updatePartner } from "@/app/(app)/photo-actions"
+import { setPhotoMeta, updatePartner } from "@/app/(app)/photo-actions"
 import { moveFaces, notPerson, personFaceIds } from "@/app/(app)/people-actions"
 import { useAi } from "@/components/ai-context"
 import { DetailsSheet } from "@/components/details-sheet"
@@ -30,6 +30,7 @@ import {
   refreshPeople,
   usePeople,
 } from "@/components/people"
+import { LocationDialog, ShiftDialog } from "@/components/photo-meta"
 import { PhotoMenu } from "@/components/photo-menu"
 import { PhotosRail } from "@/components/photos-rail"
 import { canEditItem, Previewer } from "@/components/previewer"
@@ -110,6 +111,7 @@ export function PhotosTimeline({
   mapOn,
   partners = [],
   person,
+  place,
 }: {
   first: Page
   // A smart group's page: the same grid over `/photos/smart/<group>`.
@@ -119,10 +121,18 @@ export function PhotosTimeline({
   partners?: PartnerShare[]
   // A person's page: the same grid over `/people/<id>`, with their name, review and select tools.
   person?: PhotoPerson
+  // One place's page (from Places): the same grid over `/photos?place=<id>`, my own photos only.
+  place?: { id: number; label: string }
 }) {
   const router = useRouter()
   const notice = useNotice()
   const base = person ? `/api/v1/people/${person.id}` : group ? `/api/v1/photos/smart/${group}` : "/api/v1/photos"
+  // Rating filter and sort (mine only): the list is then plain, without the month scrubber.
+  const [minRating, setMinRating] = useState(0)
+  const [byRating, setByRating] = useState(false)
+  const filtered = minRating > 0 || byRating || Boolean(place)
+  const [shifting, setShifting] = useState(false)
+  const [locating, setLocating] = useState(false)
   const [partnersHidden, setPartnersHidden] = useState(partners.every((p) => p.hidden))
   const [total, setTotal] = useState(first.total)
   const [slides, setSlides] = useState(false)
@@ -153,15 +163,16 @@ export function PhotosTimeline({
   const [scrolling, setScrolling] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const fetching = useRef(new Set<string>())
-  const scrub = !group && !person && months.length >= 2
+  const scrub = !group && !person && !filtered && months.length >= 2
   const items = useMemo(() => (scrub ? all.filter((p) => done.has(utcMonth(p))) : all), [scrub, all, done])
   const counts = useMemo(() => new Map(months.map((x) => [x.m, x.n])), [months])
   const sections = useMemo(() => {
+    if (byRating) return [{ key: "rating", items: items as PhotoItem[] | null, n: undefined as number | undefined }]
     if (!scrub) return groupByMonth(items).map((g) => ({ key: g.key, items: g.items as PhotoItem[] | null, n: undefined as number | undefined }))
     const by = new Map<string, PhotoItem[]>()
     for (const p of items) (by.get(utcMonth(p)) ?? by.set(utcMonth(p), []).get(utcMonth(p))!).push(p)
     return months.map((x) => ({ key: x.m, items: done.has(x.m) ? (by.get(x.m) ?? []) : null, n: x.n as number | undefined }))
-  }, [scrub, items, months, done])
+  }, [scrub, byRating, items, months, done])
   const rowH = (width - TILE_GAP * (ZOOMS[zoom] - 1)) / ZOOMS[zoom] + TILE_GAP
   const boxes = useMemo(() => monthLayout(months, ZOOMS[zoom], rowH, HEAD_H), [months, zoom, rowH])
 
@@ -197,7 +208,7 @@ export function PhotosTimeline({
   }
 
   useEffect(() => {
-    if (group || person) return
+    if (group || person || place) return
     void fetch("/api/v1/photos/months")
       .then((r) => (r.ok ? (r.json() as Promise<PhotoMonthsResponse>) : null))
       .then((r) => {
@@ -206,7 +217,7 @@ export function PhotosTimeline({
         setDone(new Set(finished(first.items, !first.nextCursor, new Map(r.months.map((x) => [x.m, x.n])))))
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group, person, first])
+  }, [group, person, place, first])
 
   // Months not loaded yet load as they near the screen.
   useEffect(() => {
@@ -252,12 +263,32 @@ export function PhotosTimeline({
     root.current?.querySelector(`[data-m="${m}"]`)?.scrollIntoView({ block: "start" })
   }
 
+  const filterQs = (min: number, rating: boolean) =>
+    `${min ? `&minRating=${min}` : ""}${rating ? "&sort=rating" : ""}${place ? `&place=${place.id}` : ""}`
+
+  // The list starts over with a filter or sort (or after dates and places changed).
+  async function reload(min = minRating, rating = byRating) {
+    const res = await fetch(`${base}?limit=500${filterQs(min, rating)}`)
+    if (!res.ok) return notice({ text: "Couldn't load photos.", error: true })
+    const page: Page = await res.json()
+    setItems(page.items)
+    setCursor(page.nextCursor)
+    setTotal(page.total)
+    if (group || person || place) return
+    const m = !min && !rating ? await fetch("/api/v1/photos/months") : null
+    if (m?.ok) {
+      const { months } = (await m.json()) as PhotoMonthsResponse
+      setMonths(months)
+      setDone(new Set(finished(page.items, !page.nextCursor, new Map(months.map((x) => [x.m, x.n])))))
+    }
+  }
+
   async function more() {
     if (!cursor || loading) return
     setLoading(true)
     setFailed(false)
     try {
-      const res = await fetch(`${base}?limit=500&cursor=${encodeURIComponent(cursor)}`)
+      const res = await fetch(`${base}?limit=500&cursor=${encodeURIComponent(cursor)}${filterQs(minRating, byRating)}`)
       if (!res.ok) throw new Error()
       const page: Page = await res.json()
       setItems((have) => [...have, ...page.items.filter((p) => !have.some((h) => h.id === p.id))])
@@ -303,6 +334,18 @@ export function PhotosTimeline({
     router.refresh()
   }
 
+  // Dates and places are mine to change: not a partner's photos.
+  const mineOnly = Boolean(picked?.size) && items.every((p) => !picked!.has(p.id) || !p.fromPartner)
+  async function changeMeta(req: Parameters<typeof setPhotoMeta>[0], done: string) {
+    const r = await setPhotoMeta(req).catch(() => null)
+    if (!r?.updated) return notice({ text: "Couldn't save that.", error: true })
+    setShifting(false)
+    setLocating(false)
+    setPicked(null)
+    notice({ text: done })
+    await reload()
+  }
+
   const stills = items.filter((p) => IMAGE.test(p.name))
   const shown = open === null ? null : items[open]
   // Stepping to the end of what's loaded asks for the next page.
@@ -322,7 +365,7 @@ export function PhotosTimeline({
         ) : (
           <div className="min-w-0 flex-auto">
             <h1 className="text-2xl font-semibold tracking-tight">
-              {GROUPS.find((g) => g.id === group)?.label ?? "Photos"}
+              {GROUPS.find((g) => g.id === group)?.label ?? place?.label ?? "Photos"}
             </h1>
             <p className="text-sm text-muted-foreground tabular-nums">
               {total.toLocaleString()} photos and videos
@@ -342,7 +385,7 @@ export function PhotosTimeline({
               Show partner photos
             </label>
           )}
-          {person && (
+          {!group && (
             <Button
               variant={picked ? "secondary" : "ghost"}
               size="sm"
@@ -353,6 +396,38 @@ export function PhotosTimeline({
               <CheckSquareIcon />
               {picked ? "Cancel" : "Select"}
             </Button>
+          )}
+          {!group && !person && (
+            <>
+              <select
+                aria-label="Minimum rating"
+                value={minRating}
+                onChange={(e) => {
+                  setMinRating(Number(e.target.value))
+                  void reload(Number(e.target.value), byRating)
+                }}
+                className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value={0}>Any rating</option>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n}+ {n === 1 ? "star" : "stars"}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Sort by"
+                value={byRating ? "rating" : "date"}
+                onChange={(e) => {
+                  setByRating(e.target.value === "rating")
+                  void reload(minRating, e.target.value === "rating")
+                }}
+                className="h-8 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="date">Newest first</option>
+                <option value="rating">Best rated</option>
+              </select>
+            </>
           )}
           <Button variant="ghost" size="sm" disabled={!stills.length} onClick={() => setSlides(true)}>
             <PlayIcon weight="fill" />
@@ -393,9 +468,11 @@ export function PhotosTimeline({
         <div className="grid flex-1 place-items-center text-center">
           <div className="max-w-sm space-y-1">
             <ImageIcon weight="light" className="mx-auto size-10 text-muted-foreground" />
-            <p className="font-medium">{person ? "No photos left" : group ? `No ${GROUPS.find((g) => g.id === group)!.label.toLowerCase()} yet` : "No photos yet"}</p>
+            <p className="font-medium">{filtered ? "No photos match" : person ? "No photos left" : group ? `No ${GROUPS.find((g) => g.id === group)!.label.toLowerCase()} yet` : "No photos yet"}</p>
             <p className="text-sm text-muted-foreground">
-              {person
+              {filtered
+                ? "Only your own photos can be rated or placed. Try a lower rating."
+                : person
                 ? "Every photo of this person was moved or removed. Review suggestions above may bring some back."
                 : group
                 ? `${GROUPS.find((g) => g.id === group)!.empty} Sorting runs in the background, so new uploads can take a few minutes.`
@@ -419,10 +496,12 @@ export function PhotosTimeline({
             )
           const before = sections.slice(0, gi).reduce((n, x) => n + (x.items?.length ?? 0), 0)
           return (
-            <section key={`${g.key}-${gi}`} data-m={scrub ? g.key : undefined} aria-label={monthTitle(g.key)}>
-              <h2 className="sticky top-0 z-10 bg-background/90 py-2 text-sm font-medium backdrop-blur">
-                {scrub ? monthTitle(g.key, new Date(0), g.n) : monthTitle(g.key)}
-              </h2>
+            <section key={`${g.key}-${gi}`} data-m={scrub ? g.key : undefined} aria-label={byRating ? "Photos" : monthTitle(g.key)}>
+              {!byRating && (
+                <h2 className="sticky top-0 z-10 bg-background/90 py-2 text-sm font-medium backdrop-blur">
+                  {scrub ? monthTitle(g.key, new Date(0), g.n) : monthTitle(g.key)}
+                </h2>
+              )}
               <ul
                 className="grid gap-1"
                 style={{ gridTemplateColumns: `repeat(${ZOOMS[zoom]}, minmax(0, 1fr))` }}
@@ -557,22 +636,45 @@ export function PhotosTimeline({
           <span className="text-sm tabular-nums" aria-live="polite">
             {picked.size ? `${picked.size} selected` : "Pick photos"}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!picked.size || busy}
-            onClick={() => void fix((ids) => notPerson(person!.id, ids), `Taken off ${person!.name ?? "this person"}.`)}
-          >
-            Not {person!.name ?? "this person"}
+          {person && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!picked.size || busy}
+                onClick={() => void fix((ids) => notPerson(person.id, ids), `Taken off ${person.name ?? "this person"}.`)}
+              >
+                Not {person.name ?? "this person"}
+              </Button>
+              <Button variant="outline" size="sm" disabled={!picked.size || busy} onClick={() => setMoving(true)}>
+                Move to…
+              </Button>
+            </>
+          )}
+          <Button variant="outline" size="sm" disabled={!mineOnly} onClick={() => setShifting(true)}>
+            Adjust date
           </Button>
-          <Button variant="outline" size="sm" disabled={!picked.size || busy} onClick={() => setMoving(true)}>
-            Move to…
+          <Button variant="outline" size="sm" disabled={!mineOnly} onClick={() => setLocating(true)}>
+            Set location
           </Button>
           <Button variant="ghost" size="sm" onClick={() => setPicked(null)}>
             Cancel
           </Button>
         </div>
       )}
+      <ShiftDialog
+        open={shifting}
+        count={picked?.size ?? 0}
+        onClose={() => setShifting(false)}
+        onSave={(m) => changeMeta({ ids: [...picked!], shiftMinutes: m }, "Dates changed.")}
+      />
+      <LocationDialog
+        open={locating}
+        start={null}
+        count={picked?.size ?? 0}
+        onClose={() => setLocating(false)}
+        onSave={(at) => changeMeta({ ids: [...picked!], ...(at ?? { clearLocation: true }) }, at ? "Location set." : "Location cleared.")}
+      />
       {person && (
         <PersonPicker
           open={moving}

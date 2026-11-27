@@ -24,6 +24,7 @@ import {
   SCAN_QUEUE,
   ML_KEY,
   JOBS_QUEUE,
+  enqueue,
   redis,
   scheduleHealth,
   scheduleJobs,
@@ -34,7 +35,8 @@ import { signToken } from "../lib/upload-rules.ts"
 import { parseQueues, takes } from "../lib/worker-queues.ts"
 import { convert, convertBoot } from "./convert.ts"
 import { hwTest } from "./hwaccel.ts"
-import { derive, deriveMisses, exifMisses, hashMisses } from "./derive.ts"
+import { derive, deriveMisses, exifMisses, geocodeMisses, hashMisses, xmpMisses } from "./derive.ts"
+import { geonamesRefresh } from "./geonames.ts"
 import { fetchLang } from "../lib/extract.ts"
 import { docsStatus, docsSweep } from "./documents.ts"
 import { sql as indexSql, status, sweep } from "./indexer.ts"
@@ -338,6 +340,8 @@ scans.on("failed", (job, e) =>
 // A sweep longer than a minute (a long video read for text) meets the next one, which
 // returns at once: waiting would fill the job slots and stall the AI lane and other jobs.
 let sweeping: Promise<unknown> | undefined
+// The first run of a fresh install downloads the place names, once per worker start.
+let geoChecked = false
 // The AI sweep has its own lane, so a long video being read for text doesn't hold it up.
 let mlSweeping: Promise<unknown> | undefined
 async function index() {
@@ -355,9 +359,16 @@ async function index() {
     .finally(() => (mlSweeping = undefined))
   if (!sweeping)
     await (sweeping = (async () => {
+      if (!geoChecked) {
+        geoChecked = true
+        const [{ n }] = await indexSql<{ n: number }[]>`select count(*)::int as n from (select 1 from geo_places limit 1) t`
+        if (!n) await enqueue("geonames-refresh", {}, { jobId: "geonames-boot" }).catch(() => {})
+      }
       await sweep()
       await deriveMisses()
       await exifMisses()
+      await xmpMisses().catch((e: Error) => console.error(`xmp sweep: ${e.message}`))
+      await geocodeMisses().catch((e: Error) => console.error(`geocode sweep: ${e.message}`))
       await hashMisses()
       await docsSweep().catch((e: Error) => console.error(`documents sweep: ${e.message}`))
       await transcodeMisses()
@@ -400,6 +411,8 @@ const jobs = new Worker(
     if (job.name === "ocr-langs") return ocrLangs(job.data.langs)
     // Runs here, not in the app: this is the process that has the graphics device.
     if (job.name === "hw-test") return hwTest(job.data.hw)
+    // Downloads the place names (Admin → System → Photos); also queued once when the worker starts with none.
+    if (job.name === "geonames-refresh") return geonamesRefresh()
     const res = await fetch(`${app}/api/jobs`, {
       method: "POST",
       headers: {

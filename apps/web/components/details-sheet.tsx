@@ -9,8 +9,10 @@ import { useEffect, useState } from "react"
 import { getBucket, setQuiet } from "@/app/(app)/buckets/actions"
 import { getActivity, getDetails, undoRestore, type ActivityEvent, type Details } from "@/app/(app)/file-actions"
 import type { Version } from "@/app/(app)/upload-actions"
+import { setPhotoMeta } from "@/app/(app)/photo-actions"
 import { Comments } from "@/components/comments"
 import { MENU_ITEM, MENU_POPUP } from "@/components/overlay-styles"
+import { EditDateDialog, LocationDialog, Stars } from "@/components/photo-meta"
 import { useS3Enabled } from "@/components/s3-context"
 import { FilePeople } from "@/components/people"
 import { TextFound } from "@/components/text-found"
@@ -28,12 +30,17 @@ import {
 import { TAG_DOT, fileType, formatBytes } from "@/lib/file-types"
 import { previewKind } from "@/lib/file-rules"
 import type { Item, Tag } from "@/lib/files"
+import { offsetLabel, placeLabel } from "@nimbus/shared/photo-meta"
+import type { PhotoMeta, PhotoMetaRequest } from "@nimbus/shared/api"
 
 const full = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
   })
+
+// A taken time is a wall-clock time stored as UTC, so it is shown as stored.
+const fullWall = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
 
@@ -72,6 +79,7 @@ export function DetailsSheet({
   const details = loaded && loaded.id === item?.id ? loaded.details : undefined
   // The folder's S3 bucket, when it is one.
   const s3On = useS3Enabled()
+  const notice = useNotice()
   const [bucket, setBucket] = useState<{
     id: string
     name: string
@@ -79,6 +87,15 @@ export function DetailsSheet({
     for: string
   } | null>(null)
   const isBucket = bucket && bucket.for === item?.id ? bucket : null
+  // My own photo or video: date, place, rating, description (owner only), editable here.
+  const [editing, setEditing] = useState<"date" | "location" | null>(null)
+  const photo = item?.kind === "file" && editable && ["image", "video"].includes(previewKind(item.mime, item.name) ?? "") ? (details?.photo ?? null) : null
+  async function savePhoto(req: Omit<PhotoMetaRequest, "ids">, local: Partial<PhotoMeta>) {
+    const r = await setPhotoMeta({ ids: [item!.id], ...req }).catch(() => null)
+    if (!r?.updated) return notice({ text: "Couldn't save that.", error: true })
+    setEditing(null)
+    setLoaded((l) => (l && l.details?.photo ? { ...l, details: { ...l.details, photo: { ...l.details.photo, ...local } } } : l))
+  }
 
   useEffect(() => {
     if (!open || !item) return
@@ -129,6 +146,42 @@ export function DetailsSheet({
     ["Owner", details?.owner],
     ["Created", details && full(details.createdAt)],
     ["Modified", full(item.updatedAt)],
+    ...(photo
+      ? ([
+          [
+            "Taken",
+            <div key="taken" className="flex flex-wrap items-center gap-x-2">
+              <span>
+                {photo.takenAt ? fullWall(photo.takenAt) : "Unknown"}
+                {photo.tzOffset !== null && <span className="text-muted-foreground"> UTC{offsetLabel(photo.tzOffset)}</span>}
+              </span>
+              <Button variant="ghost" size="xs" onClick={() => setEditing("date")}>
+                Edit
+              </Button>
+            </div>,
+          ],
+          [
+            "Place",
+            <div key="place" className="flex flex-wrap items-center gap-x-2">
+              <span>
+                {photo.place
+                  ? placeLabel(photo.place)
+                  : photo.lat !== null && photo.lng !== null
+                    ? `${photo.lat.toFixed(4)}, ${photo.lng.toFixed(4)}`
+                    : "No location"}
+              </span>
+              <Button variant="ghost" size="xs" onClick={() => setEditing("location")}>
+                Edit
+              </Button>
+            </div>,
+          ],
+          [
+            "Rating",
+            <Stars key="rating" value={photo.rating} onChange={(n) => void savePhoto({ rating: n }, { rating: n || null })} />,
+          ],
+          ...(photo.description ? [["Description", photo.description] as [string, string]] : []),
+        ] as [string, React.ReactNode][])
+      : []),
     ...(item.trashedAt
       ? [["Trashed", full(item.trashedAt)] as [string, string]]
       : []),
@@ -328,6 +381,25 @@ export function DetailsSheet({
               />
             )}
           </div>
+        {photo && (
+          <>
+            <EditDateDialog
+              open={editing === "date"}
+              takenAt={photo.takenAt}
+              tzOffset={photo.tzOffset}
+              onClose={() => setEditing(null)}
+              onSave={(v) => savePhoto(v, { takenAt: v.takenAt, ...(v.tzOffset !== undefined && { tzOffset: v.tzOffset }), dateSource: "user" })}
+            />
+            <LocationDialog
+              open={editing === "location"}
+              start={photo.lat !== null && photo.lng !== null ? { lat: photo.lat, lng: photo.lng } : null}
+              onClose={() => setEditing(null)}
+              onSave={(at) =>
+                savePhoto(at ? at : { clearLocation: true }, { lat: at?.lat ?? null, lng: at?.lng ?? null, place: null, gpsSource: "user" })
+              }
+            />
+          </>
+        )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
