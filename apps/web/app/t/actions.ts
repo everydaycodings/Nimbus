@@ -32,7 +32,7 @@ export async function transferPreviewUrl(token: string, id: string) {
   const t = await openTransfer(String(token))
   if (!t) return null
   const [file] = (await filesOf(t.id)).filter((f) => f.id === String(id))
-  if (!file) return null
+  if (!file || file.blocked) return null
   const pdf = file.mime === "application/pdf"
   return presignGet(file.s3Key, file.name.split("/").pop()!, {
     inline: pdf,
@@ -51,7 +51,7 @@ export async function saveTransfer(
   const me = session.user.id
   const t = await openTransfer(String(token))
   if (!t) return { error: "This link doesn't work any more." }
-  const files = await filesOf(t.id)
+  const files = (await filesOf(t.id)).filter((f) => !f.blocked)
   const need = files.reduce((n, f) => n + f.size, 0)
   const left = await spaceLeft(me)
   if (left !== null && need > left)

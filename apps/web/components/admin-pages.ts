@@ -20,6 +20,8 @@ import {
   PaperPlaneTiltIcon,
   PaletteIcon,
   ScanIcon,
+  ShieldCheckIcon,
+  ShieldWarningIcon,
   SparkleIcon,
   SquaresFourIcon,
   TrashIcon,
@@ -77,6 +79,7 @@ export const ADMIN_GROUPS: { title: string; pages: AdminPage[] }[] = [
         icon: ClockCounterClockwiseIcon,
       },
       { href: "/admin/storage/trash", label: "Trash", icon: TrashIcon },
+      { href: "/admin/storage/quarantine", label: "Quarantine", icon: ShieldWarningIcon },
     ],
   },
   {
@@ -116,6 +119,7 @@ export const ADMIN_GROUPS: { title: string; pages: AdminPage[] }[] = [
       { href: "/admin/system/registry", label: "Container registry", icon: PackageIcon },
       { href: "/admin/system/more-tools", label: "More tools", icon: SquaresFourIcon },
       { href: "/admin/system/ocr", label: "Media processing", icon: ScanIcon },
+      { href: "/admin/system/virus-scanning", label: "Virus scanning", icon: ShieldCheckIcon },
       { href: "/admin/system/ai", label: "AI features", icon: SparkleIcon },
       { href: "/admin/system/photos", label: "Photos map", icon: MapTrifoldIcon },
       { href: "/admin/system/documents", label: "Documents", icon: FilesIcon },
@@ -135,6 +139,18 @@ export const ADMIN_SETTINGS: {
   href: string
   keywords: string
 }[] = [
+  {
+    id: "av-enabled",
+    label: "Scan files for viruses",
+    href: "/admin/system/virus-scanning",
+    keywords: "clamav antivirus malware virus scan quarantine clamd",
+  },
+  {
+    id: "av-max",
+    label: "Largest file to scan",
+    href: "/admin/system/virus-scanning",
+    keywords: "clamav virus scan size limit too big",
+  },
   {
     id: "health-interval",
     label: "Health check interval",

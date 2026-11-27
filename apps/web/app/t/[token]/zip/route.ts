@@ -24,8 +24,9 @@ export async function POST(
   const { token } = await params
   const t = await openTransfer(token)
   if (!t) return new Response("Not found", { status: 404 })
-  const files = await filesOf(t.id)
-  if (!files.length) return new Response("Nothing to download", { status: 404 })
+  const all = await filesOf(t.id)
+  const files = all.filter((f) => !f.blocked)
+  if (!files.length) return new Response(all[0]?.blocked ?? "Nothing to download", { status: all.length ? 409 : 404 })
   const name = zipName(
     (t.title ?? "transfer").replace(/[\\/:*?"<>|]/g, "-").slice(0, 60) || "transfer"
   )

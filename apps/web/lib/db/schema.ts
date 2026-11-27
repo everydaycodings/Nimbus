@@ -202,6 +202,10 @@ export const fileVersions = pgTable(
     // Phase 20: what the AI service has handled for this version: "faces" and
     // "clip:<model>". A version without the mark is in that feature's backlog.
     mlDone: text("ml_done").array().notNull().default(sql`'{}'::text[]`),
+    // Virus scan (ClamAV): null = not scanned yet, else clean | infected | unscannable | too_big | skipped.
+    scanState: text("scan_state").$type<"clean" | "infected" | "unscannable" | "too_big" | "skipped">(),
+    scanVirus: text("scan_virus"),
+    scannedAt: timestamp("scanned_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -214,6 +218,9 @@ export const fileVersions = pgTable(
     index("file_versions_via_share_idx")
       .on(t.viaShareId)
       .where(sql`${t.viaShareId} is not null`),
+    index("file_versions_infected_idx")
+      .on(t.scannedAt)
+      .where(sql`${t.scanState} = 'infected'`),
   ]
 )
 
@@ -631,6 +638,8 @@ export const NOTIFICATION_KINDS = [
   "archive_failed",
   // Server Backup (/more/server-backup): 2+ failed runs in a row.
   "server_backup",
+  // ClamAV found a virus in a file (the owner and admins).
+  "virus_found",
 ] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 // Only admins get these, so only admins see their settings.
@@ -912,6 +921,9 @@ export const settings = pgTable(
     deriveMaxBytes: bigint("derive_max_bytes", { mode: "number" })
       .notNull()
       .default(200 * 1024 * 1024),
+    // Virus scanning with ClamAV (the optional clamav compose profile). Over avMaxBytes a file is "too big to scan".
+    avEnabled: boolean("av_enabled").notNull().default(false),
+    avMaxBytes: bigint("av_max_bytes", { mode: "number" }).notNull().default(1024 * 1024 * 1024),
     // Data-saver video copies (720p and 480p) the worker makes. Off until an admin
     // turns them on. Cap: total bytes of all copies; null: no cap.
     videoCopies: boolean("video_copies").notNull().default(false),
@@ -1397,6 +1409,10 @@ export const transferFiles = pgTable(
     thumb: boolean("thumb").notNull().default(false),
     // tus upload id, so finishing twice adds the file once.
     uploadId: text("upload_id").unique(),
+    // Virus scan, as on file_versions (null: not checked yet).
+    scanState: text("scan_state").$type<"clean" | "infected" | "unscannable" | "too_big" | "skipped">(),
+    scanVirus: text("scan_virus"),
+    scannedAt: timestamp("scanned_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [index("transfer_files_transfer_idx").on(t.transferId)]

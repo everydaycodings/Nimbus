@@ -17,6 +17,7 @@ import { TextFound } from "@/components/text-found"
 import type { PlaceStart } from "@/components/text-places"
 import { Transcript } from "@/components/transcript"
 import { Thumb } from "@/components/thumb"
+import { scanLine } from "@nimbus/shared/scan"
 import { useNotice } from "@/components/toaster"
 import { Button } from "@/components/ui/button"
 import {
@@ -114,6 +115,16 @@ export function DetailsSheet({
           details?.contents &&
             `${plural(details.contents.folders, "folder")}, ${plural(details.contents.files, "file")} · ${formatBytes(details.contents.bytes)}`,
         ],
+    ...(scanLine(item.scan, item.virus)
+      ? [
+          [
+            "Virus scan",
+            <span key="scan" className={item.scan === "infected" ? "font-medium text-destructive" : undefined}>
+              {scanLine(item.scan, item.virus)}
+            </span>,
+          ] as [string, React.ReactNode],
+        ]
+      : []),
     ["Location", details?.location?.join(" / ")],
     ["Owner", details?.owner],
     ["Created", details && full(details.createdAt)],

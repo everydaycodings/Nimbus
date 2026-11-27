@@ -23,6 +23,7 @@ export async function GET(
   if (!t) return notFound()
   const file = (await filesOf(t.id)).find((f) => f.id === id)
   if (!file) return notFound()
+  if (file.blocked) return new Response(file.blocked, { status: 409 })
   const name = file.name.split("/").pop()!
   const res = NextResponse.redirect(await presignGet(file.s3Key, name), 302)
   if (await inVisit(t)) await logEvent(t.recipientId, "download", file.name)

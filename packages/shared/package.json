@@ -7,6 +7,7 @@
     "./file-rules": "./file-rules.ts",
     "./vault-crypto": "./vault-crypto.ts",
     "./api": "./api.ts",
+    "./scan": "./scan.ts",
     "./photos": "./photos.ts",
     "./comments": "./comments.ts",
     "./exif-write": "./exif-write.ts",

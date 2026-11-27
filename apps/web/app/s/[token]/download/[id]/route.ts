@@ -14,6 +14,7 @@ export async function GET(
   const link = await openLink(token)
   if (!link?.allowView || !link.allowDownload) return notFound()
   const node = await linkNode(link, id)
+  if (node?.blocked) return new Response(node.blocked, { status: 409 })
   if (node?.kind !== "file" || !node.key) return notFound()
   await logLinkEvent(link.id, "download", node.name)
   return Response.redirect(await streamUrl({ key: node.key, name: node.name }, parseQuality(new URL(req.url).searchParams.get("quality"))), 302)

@@ -17,6 +17,7 @@ import {
   unlock,
 } from "@/lib/links"
 import { spaceLeft } from "@/lib/quota"
+import { getSettings } from "@/lib/signup"
 import { albumPreviewUrl } from "@/app/a/actions"
 import { transferPreviewUrl } from "@/app/t/actions"
 import { albumNode, openAlbumLink } from "@/lib/album-links"
@@ -194,5 +195,7 @@ export async function finishLinkUpload(token: string, uploadUrl: string) {
     )
   } catch {}
   const done = await finishTusUpload(id, { share: link.id })
-  return { error: done.error, ok: Boolean(done.nodeId) }
+  // With virus scanning on, the page waits for the verdict (GET /api/s/<token>/scan).
+  const scanId = done.versionId && (await getSettings()).avEnabled ? done.versionId : null
+  return { error: done.error, ok: Boolean(done.nodeId), scanId }
 }

@@ -11,6 +11,9 @@ import { cookies, headers } from "next/headers"
 import { db } from "@/lib/db"
 import { linkEvents, nodes, settings, shares, user } from "@/lib/db/schema"
 import { UUID } from "@/lib/file-rules"
+import { publicBlock } from "@/lib/scan-rules"
+import { getSettings } from "@/lib/signup"
+import type { ScanState } from "@nimbus/shared/scan"
 import { readToken, signToken } from "@/lib/upload-rules"
 import { isInside } from "@/lib/uploads"
 import { ipFrom } from "@/lib/client-ip"
@@ -227,6 +230,7 @@ export async function linkNode(link: Link, id: string) {
       key: nodes.s3Key,
       mime: nodes.mime,
       version: nodes.currentVersionId,
+      scan: sql<ScanState | null>`(select scan_state from file_versions where id = "nodes".current_version_id)`,
     })
     .from(nodes)
     .where(
@@ -236,5 +240,12 @@ export async function linkNode(link: Link, id: string) {
         isNull(nodes.trashedAt)
       )
     )
-  return row ?? null
+  return row ? gated(row) : null
+}
+
+// A public page serves a file only once it's checked and clean (while scanning is on): `key` is
+// emptied, so every route that needs it answers "not found", and `blocked` says why.
+export async function gated<T extends { kind?: string; key: string | null; scan: ScanState | null }>(row: T) {
+  const blocked = row.kind === "folder" ? null : publicBlock(row.scan, (await getSettings()).avEnabled)
+  return { ...row, key: blocked ? null : row.key, blocked }
 }

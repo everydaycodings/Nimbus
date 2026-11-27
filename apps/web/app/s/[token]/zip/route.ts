@@ -24,7 +24,7 @@ export async function POST(
   const asked = form.getAll("ids").map(String).slice(0, 1000)
   const ids: string[] = []
   for (const id of asked) if (await linkNode(link, id)) ids.push(id)
-  const tree = await zipTree(ids)
+  const tree = await zipTree(ids, true)
   if (!tree) return new Response("Nothing to download", { status: 404 })
   await logLinkEvent(link.id, "download", tree.name)
 

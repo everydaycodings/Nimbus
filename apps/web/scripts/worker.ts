@@ -21,6 +21,7 @@ import {
   IMPORT_QUEUE,
   SERVER_BACKUP_QUEUE,
   REGISTRY_TOOLS_QUEUE,
+  SCAN_QUEUE,
   ML_KEY,
   JOBS_QUEUE,
   redis,
@@ -38,6 +39,7 @@ import { fetchLang } from "../lib/extract.ts"
 import { docsStatus, docsSweep } from "./documents.ts"
 import { sql as indexSql, status, sweep } from "./indexer.ts"
 import { faceCluster, mlSweep, mlStatus } from "./ml.ts"
+import { scan, scanMisses } from "./scan.ts"
 import { transcode, transcodeMisses } from "./transcode.ts"
 
 const app = process.env.BETTER_AUTH_URL ?? "http://localhost:3000"
@@ -323,6 +325,16 @@ transcodes.on("failed", (job, e) =>
   )
 )
 
+// Virus scans (ClamAV), one at a time: a big file streams for a while, so the lock is long.
+const scans = new Worker(SCAN_QUEUE, (job) => scan(job.data), {
+  connection: workerConnection(),
+  concurrency: 1,
+  lockDuration: 10 * 60_000,
+})
+scans.on("failed", (job, e) =>
+  console.error(`${new Date().toISOString()} scan ${job?.id} failed: ${e.message}`)
+)
+
 // A sweep longer than a minute (a long video read for text) meets the next one, which
 // returns at once: waiting would fill the job slots and stall the AI lane and other jobs.
 let sweeping: Promise<unknown> | undefined
@@ -349,6 +361,7 @@ async function index() {
       await hashMisses()
       await docsSweep().catch((e: Error) => console.error(`documents sweep: ${e.message}`))
       await transcodeMisses()
+      if (takes(queues, SCAN_QUEUE)) await scanMisses().catch((e: Error) => console.error(`scan sweep: ${e.message}`))
       // Admin → System: how many derive jobs run at once.
       const [{ n }] =
         await indexSql`select derive_concurrency as n from settings`

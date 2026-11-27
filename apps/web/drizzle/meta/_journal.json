@@ -498,6 +498,13 @@
       "when": 1797700000000,
       "tag": "0070_cli_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797800000000,
+      "tag": "0071_virus_scanning",
+      "breakpoints": true
     }
   ]
 }

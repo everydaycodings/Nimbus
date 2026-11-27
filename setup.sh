@@ -246,9 +246,17 @@ if confirm "Run the browser service for Website archive?" "$default"; then
   BROWSER=y
 fi
 
+bold "Virus scanning (optional)"
+echo "ClamAV checks every uploaded file and quarantines infected ones. It needs about 1.5 GB of RAM"
+echo "and downloads its signatures on first start. You turn scanning on later in Admin → System → Virus scanning."
+PROFILES=$(tr ',' '\n' <<<"$PROFILES" | grep -vx -e clamav -e '' | paste -sd, || true)
+default=n
+[ "$write_env" = n ] && [[ ",$(env_value COMPOSE_PROFILES)," == *",clamav,"* ]] && default=y
+confirm "Run ClamAV for virus scanning?" "$default" && PROFILES="${PROFILES:+$PROFILES,}clamav"
+
 bold "Hardware video encoding (optional)"
 echo "The worker can encode video copies and conversions on a graphics card instead of the CPU."
-echo "This only gives the worker the device; you pick the encoder in Admin → System → Text in images,"
+echo "This only gives the worker the device; you pick the encoder in Admin → System → Media processing,"
 echo "where a Test button tries it. Skip it if you have no GPU, or want to pass it through yourself."
 HW_MARK="# nimbus-hwaccel: written by setup.sh"
 HW_RENDER=""

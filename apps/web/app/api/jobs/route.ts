@@ -47,6 +47,7 @@ import { deliver } from "@/lib/secrets/webhooks"
 import { runCapture, tick as archiveTick } from "@/lib/archive/run"
 import { failJob, finishConvert } from "@/lib/convert/store"
 import { notify } from "@/lib/notify"
+import { onVirusFound, purgeQuarantine } from "@/lib/scan"
 import { recheckWarned } from "@/lib/quota"
 import { removeObjects } from "@/lib/s3"
 import { remindExpiring } from "@/lib/services/documents"
@@ -123,6 +124,8 @@ const jobs: Record<string, (data: never) => Promise<unknown>> = {
   "git-backup-expiry": warnGitTokens,
   "git-backup-run": ({ runId, repoIds }: { runId: string; repoIds: string[] }) => runGitBackup(runId, repoIds),
   "phone-backup-stale": alertStalePhones,
+  "virus-found": onVirusFound,
+  "av-purge": purgeQuarantine,
   "documents-remind": remindExpiring,
   email: (m: Message) => sendNow(m),
   "delete-keys": ({ keys }: { keys: string[] }) => removeObjects(keys),

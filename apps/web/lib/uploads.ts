@@ -31,7 +31,9 @@ import { watchHook } from "@/lib/convert/jobs"
 import { notify, notifyEdit } from "@/lib/notify"
 import { checkStorage, release } from "@/lib/quota"
 import { UUID, formatBytes, typeAllowed, zipName } from "@/lib/file-rules"
-import { enqueue, enqueueDerive } from "@/lib/redis"
+import { enqueue, enqueueDerive, enqueueScan } from "@/lib/redis"
+import { publicBlock } from "@/lib/scan-rules"
+import type { ScanState } from "@nimbus/shared/scan"
 import { scannable } from "@/lib/secrets/leak-rules"
 import { deleteKeys, getText, headSize } from "@/lib/s3"
 import {
@@ -191,14 +193,29 @@ export async function addVersion(
   v: Omit<typeof fileVersions.$inferInsert, "nodeId" | "number">
 ) {
   await tx.execute(sql`select 1 from nodes where id = ${nodeId} for update`)
+  // Copies share their bytes, so a copy of a file already scanned has its verdict (an infected one stays locked).
+  const [seen] =
+    v.scanState || v.encKey
+      ? []
+      : await tx
+          .select({ scanState: fileVersions.scanState, scanVirus: fileVersions.scanVirus, scannedAt: fileVersions.scannedAt })
+          .from(fileVersions)
+          .where(and(eq(fileVersions.s3Key, v.s3Key), isNotNull(fileVersions.scanState)))
+          .limit(1)
   const [row] = await tx
     .insert(fileVersions)
     .values({
       ...v,
+      ...seen,
       nodeId,
       number: sql`(select coalesce(max(number), 0) + 1 from file_versions where node_id = ${nodeId})`,
     })
     .returning({ id: fileVersions.id, number: fileVersions.number })
+  // Vault files are encrypted, so there is nothing to scan.
+  if (!seen && !v.scanState && !v.encKey) {
+    const [s] = await tx.select({ on: settings.avEnabled }).from(settings)
+    if (s?.on) await enqueueScan(row.id).catch(() => {})
+  }
   return row
 }
 
@@ -657,9 +674,10 @@ async function finishVaultUpload(
 // Everything under `ids` (untrashed) as relative paths, for zips. Callers
 // check access to `ids` first. Same-named items from different folders get
 // "name (1)".
-export async function zipTree(ids: string[]) {
+export async function zipTree(ids: string[], publicOnly = false) {
   if (!ids.length) return null
-  const rows = await db.execute<{
+  const av = publicOnly && Boolean((await db.select({ on: settings.avEnabled }).from(settings))[0]?.on)
+  const found = await db.execute<{
     id: string
     root: string
     kind: "file" | "folder"
@@ -668,20 +686,23 @@ export async function zipTree(ids: string[]) {
     size: string
     updated_at: string
     empty: boolean
+    scan: string | null
   }>(sql`
     with recursive t as (
-      select id, id as root, kind, name::text as path, s3_key, size, updated_at
+      select id, id as root, kind, name::text as path, s3_key, size, updated_at, current_version_id
       from nodes
       where id in ${ids} and trashed_at is null and vault_id is null
       union all
-      select n.id, t.root, n.kind, t.path || '/' || n.name, n.s3_key, n.size, n.updated_at
+      select n.id, t.root, n.kind, t.path || '/' || n.name, n.s3_key, n.size, n.updated_at, n.current_version_id
       from nodes n join t on n.parent_id = t.id
       where n.trashed_at is null
     )
-    select t.*, not exists (
+    select t.id, t.root, t.kind, t.path, t.s3_key, t.size, t.updated_at, not exists (
       select 1 from nodes c where c.parent_id = t.id and c.trashed_at is null
-    ) as empty
+    ) as empty, (select scan_state from file_versions where id = t.current_version_id) as scan
     from t order by path`)
+  // No zip carries a file with a virus; a public one carries only files that are checked and clean.
+  const rows = found.filter((r) => r.kind === "folder" || !publicBlock(r.scan as ScanState | null, av))
   if (!rows.length) return null
 
   // Rename clashing top-level items.

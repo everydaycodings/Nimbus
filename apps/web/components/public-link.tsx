@@ -444,8 +444,12 @@ type Drop = {
   name: string
   size: number
   sent: number
-  status: "uploading" | "done" | "error"
+  status: "uploading" | "checking" | "done" | "error"
   error?: string
+  // Virus scanning: the version to ask about, when the wait began, and what to say if it ran out.
+  scanId?: string
+  since?: number
+  note?: string
 }
 
 export type DropRequest = {
@@ -508,6 +512,7 @@ export function DropZone({
   const input = useRef<HTMLInputElement>(null)
   const router = useRouter()
   const busy = drops.some((d) => d.status === "uploading")
+  const checking = drops.some((d) => d.status === "checking")
   const sentCount = drops.filter((d) => d.status === "done").length
   const closes = useCloses(request.expiresAt)
   const ready = name.trim() && (!request.requireEmail || email.trim())
@@ -520,6 +525,30 @@ export function DropZone({
 
   const patch = (key: string, p: Partial<Drop>) =>
     setDrops((d) => d.map((x) => (x.key === key ? { ...x, ...p } : x)))
+
+  // Waits for the virus check of what was sent: clean files are done, a virus blocks the file, and
+  // after a minute the visitor is told it is still being checked.
+  useEffect(() => {
+    const waiting = drops.filter((d) => d.status === "checking")
+    if (!waiting.length) return
+    const timer = setInterval(async () => {
+      const r = await fetch(`/api/s/${token}/scan?ids=${waiting.map((d) => d.scanId).join(",")}`)
+        .then((x) => x.json() as Promise<{ states: Record<string, string> }>)
+        .catch(() => null)
+      setDrops((all) =>
+        all.map((d): Drop => {
+          if (d.status !== "checking") return d
+          const state = r?.states[d.scanId!]
+          if (state === "infected")
+            return { ...d, status: "error", error: "This file was blocked: it contains a virus." }
+          if (state) return { ...d, status: "done" }
+          if (Date.now() - d.since! > 60_000) return { ...d, status: "done", note: "Sent; still being checked." }
+          return d
+        })
+      )
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [drops, token])
 
   async function send(file: File): Promise<boolean> {
     const key = `${file.name}:${file.size}:${Math.random()}`
@@ -574,7 +603,9 @@ export function DropZone({
           patch(
             key,
             fin?.ok
-              ? { status: "done", sent: file.size }
+              ? fin.scanId
+                ? { status: "checking", sent: file.size, scanId: fin.scanId, since: Date.now() }
+                : { status: "done", sent: file.size }
               : { status: "error", error: fin?.error ?? "Couldn't save it." }
           )
           done(Boolean(fin?.ok))
@@ -714,10 +745,10 @@ export function DropZone({
           role="status"
           className="mx-auto flex w-full max-w-md items-center gap-2 text-sm"
         >
-          {busy ? (
+          {busy || checking ? (
             <>
               <CircleNotchIcon className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
-              Sending… keep this page open until it finishes.
+              {busy ? "Sending… keep this page open until it finishes." : "Checking your files for viruses…"}
             </>
           ) : sentCount ? (
             <>
@@ -780,6 +811,9 @@ export function DropZone({
               )}
               {d.error && (
                 <span className="text-xs text-destructive">{d.error}</span>
+              )}
+              {d.note && (
+                <span className="text-xs text-muted-foreground">{d.note}</span>
               )}
             </li>
           ))}

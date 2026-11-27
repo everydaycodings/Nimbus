@@ -117,6 +117,14 @@ function sentence(e: typeof auditEvents.$inferSelect, who: string) {
       return "downloaded a database backup"
     case "settings":
       return "changed settings"
+    case "virus_found":
+      return `found a virus in ${d}`
+    case "quarantine_release":
+      return `marked ${d} as not a virus`
+    case "quarantine_delete":
+      return `deleted the infected file ${d} for good`
+    case "quarantine_purge":
+      return `deleted the infected file ${d}`
     case "secrets_unlock":
       return `unlocked Secrets (${d})`
     case "secrets_unlock_failed":

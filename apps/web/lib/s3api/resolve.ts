@@ -174,6 +174,7 @@ export async function versionOf(id: string | null) {
       size: fileVersions.size,
       mime: fileVersions.mime,
       etag: fileVersions.etag,
+      scanState: fileVersions.scanState,
       meta: fileVersions.meta,
       createdAt: fileVersions.createdAt,
     })
