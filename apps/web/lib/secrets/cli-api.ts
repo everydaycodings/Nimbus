@@ -37,10 +37,21 @@ export function cliFail(status: number, code: string, message: string, extra: Re
 
 const CODE: Record<number, string> = { 400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 422: "bad_request", 409: "conflict", 423: "locked", 429: "rate_limited", 502: "bad_gateway" }
 
+// The Secrets-free part of the guard: sign-in, whoami and logout work for file-only tokens too.
+export const cliLite = (fn: () => Promise<Response>) => cliCatch(fn)
+
+export const NO_SECRETS = "This server didn't grant Secrets access to this sign-in. Run `nimbus login` again after an admin turns Secrets on."
+
 export async function cliGuard(req: Request, fn: () => Promise<Response>) {
-  try {
+  return cliCatch(async () => {
     if (!(await policy()).enabled) return cliFail(404, "not_found", "An admin turned Secrets off on this server.")
     if (!kmsConfigured()) return cliFail(503, "server_error", "SECRETS_ROOT_KEY isn't set on this server.")
+    return fn()
+  })
+}
+
+async function cliCatch(fn: () => Promise<Response>) {
+  try {
     return await fn()
   } catch (e) {
     if (e instanceof TokenError)
@@ -54,10 +65,12 @@ export async function cliGuard(req: Request, fn: () => Promise<Response>) {
 export const cliRoute = (
   req: Request,
   fn: (p: Principal) => Promise<Response>,
-  opts: { open?: boolean } = {}
+  opts: { open?: boolean; any?: boolean } = {}
 ) =>
-  cliGuard(req, async () => {
+  (opts.any ? (f: () => Promise<Response>) => cliLite(f) : (f: () => Promise<Response>) => cliGuard(req, f))(async () => {
     const p = await authenticate(req)
+    // A files-only sign-in has nothing to do with Secrets (`any`: the routes every sign-in may use).
+    if (p.type === "user" && !opts.any && !p.scopes.includes("secrets")) return cliFail(403, "forbidden", NO_SECRETS)
     if (p.type === "user" && !opts.open && !(await userUnlocked(p.userId)))
       return cliFail(423, "locked", "Secrets are locked. Unlock them in the web app.", {
         unlockUrl: `${serverUrl(req)}/secrets`,

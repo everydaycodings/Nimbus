@@ -120,6 +120,19 @@ export async function createAlbum(
   return { id: row.id }
 }
 
+// The CLI's upload `--album-per-folder`: puts a photo in my album of that name, making it on first use.
+export async function addToNamedAlbum(me: Me, rawName: string, nodeId: string) {
+  const name = cleanName(rawName)
+  if (!name) return
+  const [mine] = await db
+    .select({ id: albums.id })
+    .from(albums)
+    .where(and(eq(albums.ownerId, me.id), sql`lower(${albums.name}) = lower(${name})`))
+    .limit(1)
+  if (mine) await addItems(me, mine.id, [nodeId])
+  else await createAlbum(me, { name, nodeIds: [nodeId] })
+}
+
 export async function getAlbum(me: Me, id: string): Promise<AlbumResponse | null> {
   const a = await open(me, id)
   if (!a) return null

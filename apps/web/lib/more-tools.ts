@@ -1,5 +1,5 @@
 import { count, eq, max, sql } from "drizzle-orm"
-import { BroomIcon, GlobeHemisphereWestIcon, FilmSlateIcon, GitBranchIcon, PackageIcon, CloudArrowDownIcon, HardDrivesIcon } from "@phosphor-icons/react/dist/ssr"
+import { BroomIcon, GlobeHemisphereWestIcon, FilmSlateIcon, GitBranchIcon, PackageIcon, CloudArrowDownIcon, HardDrivesIcon, TerminalWindowIcon } from "@phosphor-icons/react/dist/ssr"
 import type { Icon } from "@phosphor-icons/react"
 
 import { db } from "@/lib/db"
@@ -150,6 +150,15 @@ export const MORE_TOOLS: {
     group: "files",
     enabled: (s) => s.importToolEnabled,
     status: importStatus,
+  },
+  {
+    id: "cli",
+    href: "/cli",
+    name: "Command line",
+    text: "Upload, download and sync your files from a terminal; sign in and download the CLI",
+    icon: TerminalWindowIcon,
+    group: "developer",
+    enabled: (s) => s.secretCliEnabled,
   },
 ]
 

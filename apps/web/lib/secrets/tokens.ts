@@ -50,7 +50,7 @@ export type Principal =
       createdBy: string | null
       ip: string | null
     }
-  | { type: "user"; tokenId: string; userId: string; name: string; email: string; ip: string | null }
+  | { type: "user"; tokenId: string; userId: string; name: string; email: string; scopes: string[]; ip: string | null }
 
 export class TokenError extends Error {
   constructor(
@@ -153,7 +153,7 @@ export async function authenticate(req: Request): Promise<Principal> {
     .update(secretCliTokens)
     .set({ lastUsedAt: now, lastIp: ip })
     .where(eq(secretCliTokens.id, t.t.id))
-  return { type: "user", tokenId: t.t.id, userId: t.u.id, name: t.u.name, email: t.u.email, ip }
+  return { type: "user", tokenId: t.t.id, userId: t.u.id, name: t.u.name, email: t.u.email, scopes: t.t.scopes, ip }
 }
 
 export async function revokeBearer(p: Principal) {
@@ -245,7 +245,7 @@ export async function revokeMachineToken(projectId: string, id: string) {
 
 // ---- Device login -----------------------------------------------------------
 
-export async function startDevice(deviceName: string, ip: string | null) {
+export async function startDevice(deviceName: string, ip: string | null, scopes: string[]) {
   await db.delete(secretDeviceCodes).where(lt(secretDeviceCodes.expiresAt, new Date(Date.now() - 3600_000)))
   const code = newCode()
   const pollToken = randomBytes(32).toString("base64url")
@@ -253,6 +253,7 @@ export async function startDevice(deviceName: string, ip: string | null) {
     codeHash: hashSecret(code),
     pollHash: hashSecret(pollToken),
     deviceName: deviceName.trim().slice(0, 80) || "Command line",
+    scopes,
     ip: ip?.replace(/^::ffff:/, "") ?? null,
     expiresAt: new Date(Date.now() + DEVICE_TTL_S * 1000),
   })
@@ -270,6 +271,7 @@ export async function lookupDevice(raw: string) {
   const [r] = await db
     .select({
       deviceName: secretDeviceCodes.deviceName,
+      scopes: secretDeviceCodes.scopes,
       ip: secretDeviceCodes.ip,
       status: secretDeviceCodes.status,
       expiresAt: secretDeviceCodes.expiresAt,
@@ -278,7 +280,7 @@ export async function lookupDevice(raw: string) {
     .where(m)
   if (!r) return null
   const expired = r.expiresAt < new Date() && r.status === "pending"
-  return { deviceName: r.deviceName, ip: r.ip, status: expired ? "expired" : r.status }
+  return { deviceName: r.deviceName, scopes: r.scopes, ip: r.ip, status: expired ? "expired" : r.status }
 }
 
 export async function answerDevice(userId: string, raw: string, allow: boolean) {
@@ -310,9 +312,9 @@ export async function pollDevice(pollToken: string) {
   const token = newToken(CLI_PREFIX)
   await db
     .insert(secretCliTokens)
-    .values({ userId: won.userId, name: r.deviceName, hash: hashToken(token) })
+    .values({ userId: won.userId, name: r.deviceName, hash: hashToken(token), scopes: r.scopes })
   const [u] = await db.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, won.userId))
-  return { state: "ok" as const, token, user: u }
+  return { state: "ok" as const, token, user: u, scopes: r.scopes }
 }
 
 export async function listCliTokens(userId: string) {
@@ -327,6 +329,7 @@ export async function listCliTokens(userId: string) {
     createdAt: t.createdAt.toISOString(),
     lastUsedAt: t.lastUsedAt?.toISOString() ?? null,
     lastIp: t.lastIp,
+    scopes: t.scopes,
   }))
 }
 
@@ -342,4 +345,23 @@ export async function revokeCliToken(userId: string, id: string) {
 export async function projectSlug(projectId: string) {
   const [p] = await db.select({ s: secretProjects.slug }).from(secretProjects).where(eq(secretProjects.id, projectId))
   return p?.s ?? ""
+}
+
+// The member behind an `nmu_` bearer holding the `files` scope, for the file routes
+// (lib/api.ts withFiles); null for any other request. Same policy and rate limit as authenticate().
+export async function cliFilesUser(req: Request) {
+  const raw = req.headers.get("authorization")?.match(/^Bearer\s+(nmu_\S+)$/i)?.[1]
+  if (!raw) return null
+  const [t] = await db
+    .select({ t: secretCliTokens, u: user })
+    .from(secretCliTokens)
+    .innerJoin(user, eq(user.id, secretCliTokens.userId))
+    .where(eq(secretCliTokens.hash, hashToken(raw)))
+  if (!t || t.t.revokedAt || t.u.status !== "active" || !t.t.scopes.includes("files") || !(await tokenPolicy()).cli) {
+    await limitTokenIp(req, "badtoken", 30)
+    return null
+  }
+  await limitTokenIp(req, `t:${t.t.id}`, 600)
+  await db.update(secretCliTokens).set({ lastUsedAt: new Date(), lastIp: clientIp(req) }).where(eq(secretCliTokens.id, t.t.id))
+  return t.u
 }

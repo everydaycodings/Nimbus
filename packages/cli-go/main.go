@@ -69,6 +69,13 @@ const help = `nimbus <command>
   push list | push run --env E | push remove --env E
   push set --env E --host H --user U --path FILE [--port 22] [--key FILE | --key-id ID]
                          [--command CMD] [--auto]   write the env's .env to a server over SSH
+Files (sign in with nimbus login; every command works in the Node, Go and bash clients):
+  upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
+                         resumable, parallel (default 4), skips files the server already has (SHA-256), keeps folders;
+                         --photos puts them in Camera/YYYY/MM, --takeout reads Google Takeout .json sidecars
+  download <remote> [local]    resumable; a folder comes down whole
+  ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
+  sync <local dir> <remote dir> [--dry-run]   one-way mirror; remote extras go to the trash, never deleted for good
 Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
 
 var boolFlags = map[string]bool{"plain": true, "once": true, "help": true}
@@ -204,6 +211,10 @@ func call(c ctx, method, path string, body any, auth bool, hdr map[string]string
 		return 0, nil, nil, fail{s, 3}
 	case 401:
 		return 0, nil, nil, failf(4, "Unauthorized: %s. Run `nimbus login`.", strings.TrimSuffix(msg, "."))
+	case 403:
+		if strings.Contains(msg, "didn't grant Secrets") {
+			return 0, nil, nil, failf(4, "%s", msg)
+		}
 	}
 	return 0, nil, nil, failf(1, "%d: %s", res.StatusCode, msg)
 }
@@ -310,7 +321,7 @@ func login(flags map[string]string) error {
 		return err
 	}
 	host, _ := os.Hostname()
-	_, b, _, err := call(c, "POST", "/auth/device/start", map[string]string{"deviceName": fmt.Sprintf("%s (%s)", host, runtime.GOOS)}, false, nil)
+	_, b, _, err := call(c, "POST", "/auth/device/start", map[string]any{"deviceName": fmt.Sprintf("%s (%s)", host, runtime.GOOS), "scope": []string{"files", "secrets"}}, false, nil)
 	if err != nil {
 		return err
 	}
@@ -348,7 +359,8 @@ func login(flags map[string]string) error {
 		case 200:
 			var j struct {
 				Token string
-				User  struct{ Email string }
+				User   struct{ Email string }
+				Scopes []string
 			}
 			_ = json.Unmarshal(rb, &j)
 			if err := saveConfig(config{c.server, j.Token}); err != nil {
@@ -358,6 +370,9 @@ func login(flags map[string]string) error {
 				fmt.Printf("Signed in as %s.\n", j.User.Email)
 			} else {
 				fmt.Println("Signed in.")
+			}
+			if len(j.Scopes) > 0 {
+				fmt.Printf("Access: %s.\n", strings.Join(j.Scopes, ", "))
 			}
 			return nil
 		default:
@@ -812,7 +827,17 @@ func dynamicCmd(flags map[string]string, pos []string) error {
 }
 
 func main() {
-	flags, pos, rest := parse(os.Args[1:])
+	var argv []string
+	for _, a := range os.Args[1:] { // -j N (or -jN) is --jobs N
+		if a == "-j" {
+			argv = append(argv, "--jobs")
+		} else if _, err := strconv.Atoi(strings.TrimPrefix(a, "-j")); strings.HasPrefix(a, "-j") && err == nil {
+			argv = append(argv, "--jobs", a[2:])
+		} else {
+			argv = append(argv, a)
+		}
+	}
+	flags, pos, rest := parse(argv)
 	if len(pos) == 0 || flags["help"] != "" {
 		fmt.Println(help)
 		return
@@ -851,6 +876,20 @@ func main() {
 		err = webhooksCmd(flags, pos)
 	case "push":
 		err = pushCmd(flags, pos)
+	case "upload":
+		err = uploadCmd(flags, pos)
+	case "download":
+		err = downloadCmd(flags, pos)
+	case "ls":
+		err = lsCmd(flags, pos)
+	case "mkdir":
+		err = mkdirCmd(flags, pos)
+	case "rm":
+		err = rmCmd(flags, pos)
+	case "mv":
+		err = mvCmd(flags, pos)
+	case "sync":
+		err = syncCmd(flags, pos)
 	case "run":
 		var code int
 		code, err = runCmd(flags, rest)

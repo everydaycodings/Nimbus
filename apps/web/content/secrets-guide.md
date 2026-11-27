@@ -167,6 +167,21 @@ nimbus push run --env production
 
 `ssh cert`, `dynamic` and `kms` work the same in `nimbus.sh`. `share`, `webhooks` and `push` are in the Node CLI and the Go binary. Details for each are in [SSH](#ssh), [Dynamic secrets, KMS and share links](#dynamic-secrets-kms-and-share-links), [Webhooks](#webhooks) and [Server push over SSH](#server-push-over-ssh).
 
+### Your files
+
+`nimbus login` also asks for access to your files (the approval page says so). The same sign-in then moves files in and out of My files, in the Node CLI, the Go binary and `nimbus.sh`:
+
+```bash
+nimbus upload ~/Documents/taxes --to Backup          # resumable, 4 at a time (-j 8), skips files Nimbus already has
+nimbus upload ~/Pictures --photos                    # into Camera/YYYY/MM, like phone backup
+nimbus upload ~/Takeout/"Google Photos" --photos --takeout --album-per-folder
+nimbus download Backup/taxes ~/restore               # a folder comes down whole; a rerun continues
+nimbus ls Backup   |   nimbus mkdir Backup/2026   |   nimbus mv Backup/a.pdf Backup/2026   |   nimbus rm Backup/old
+nimbus sync ~/site Sites/site --dry-run              # one-way mirror: new and changed files go up, extras go to the trash
+```
+
+Nothing is ever deleted for good: `rm` and `sync` use the trash. `--takeout` reads Google Takeout's `.json` files for the date taken, position and description. Details in `packages/cli/CONTRACT.md`.
+
 ### Config files and environment variables
 
 | Name | Meaning |

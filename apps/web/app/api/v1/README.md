@@ -14,6 +14,10 @@ asks people on an older app to update.
   `set-auth-token` response header. Send `Authorization: Bearer <token>` on every
   call below. OAuth/OIDC go through the browser and the `nimbus://` deep link
   (`@better-auth/expo`). Sign out with `POST /api/auth/sign-out`.
+- The command line (`nimbus login`, packages/cli) signs in with a device code and gets an `nmu_` token
+  with the `files` scope. Only `/uploads/*`, `/path`, `/tree`, `/files`, `/folders/{id}`,
+  `/items/trash`, `/items/move`, `PATCH /items/{id}` and `/items/{id}/preview` accept it
+  (as `Authorization: Bearer nmu_…`); every other route answers 401.
 - Every route except `GET /instance` needs a token. **401** `signed-out`: no or
   expired token. **403** `gated`: the account must finish a step first (temporary
   password, pending approval, ...); `GET /me` says which in `gate`. `GET /me`,
@@ -162,6 +166,7 @@ nothing to return answers `200 {}`.
 | POST | `/uploads/exists` | `ExistsRequest` | `ExistsResponse` |
 | POST | `/zip-manifest` | `IdsRequest` | `ZipManifest` |
 | GET | `/tree` | `?folder=` (omit: My files) | `TreeResponse` (every file and folder below it: relative `path`, `size`, `modified`, `sha256`, `versionId`; `truncated` past 50,000) |
+| GET | `/path` | `?p=Photos/2024/a.jpg` (case-insensitive; empty: My files) | `{id, kind, name, size}` (`id` null for My files; 404 when nothing is there). The CLI's path to id |
 | **Previews and files** | | | |
 | GET | `/items/{id}/preview` | `?v=` older version, `?open=1` counts as opened, `?quality=480\|720` a video's data-saver copy (else the original) | `PreviewResponse` (short-lived storage URL, `copies` ready) |
 | GET | `/items/{id}/office` | `?v=` | `OfficeResponse` |
@@ -291,6 +296,9 @@ the open-thread count.
    is idempotent and the server's own tus hook finishes uploads too, so calling
    it late or twice is safe. It returns `nodeId`/`versionId`, and `duplicateOf` if
    the same bytes already exist elsewhere in My files.
+   Optional `meta` `{takenAt (ISO), lat, lng, description}` sets the date taken and position of
+   the new version (the date wins over EXIF), and `album` (a name) adds the file to my album of
+   that name, made on first use. Both are for the CLI's `--takeout` and `--album-per-folder`.
 4. Empty folders: `POST /uploads/folders`. Thumbnail: `POST /api/files/{id}/thumb?v=<versionId>`.
    Search text: `PUT /items/{id}/content` (the web does both from the browser;
    the server's worker also makes a thumbnail and text for files nobody drew
