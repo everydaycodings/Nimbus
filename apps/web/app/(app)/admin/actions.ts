@@ -32,7 +32,7 @@ import { BUILD_DEFAULTS, pruneCache } from "@/lib/registry/builds"
 import { adminCancelBuild as cancelAnyBuild, adminDeleteRepo, deleteUpstream, revokeToken, saveUpstream, setNamespaceQuota, type UpstreamInput } from "@/lib/registry/manage"
 import { revokeKey } from "@/lib/s3api/manage"
 import { turnCopiesOffAndDelete } from "@/lib/video-copies"
-import { enqueue, scheduleBackups, scheduleHealth } from "@/lib/redis"
+import { enqueue, scheduleBackups, scheduleHealth, testHardware } from "@/lib/redis"
 import { requireAdmin } from "@/lib/session"
 import { getSettings, settingDefault, type SettingKey } from "@/lib/signup"
 
@@ -663,6 +663,23 @@ export async function setVideoCopies(form: FormData) {
   revalidatePath("/", "layout")
 }
 
+// Hardware video encoding for copies, the converter and thumbnails. Saving also forgets the last failure, so the page
+// shows only what the new choice does.
+const HW = ["off", "vaapi", "nvenc", "qsv"] as const
+export async function setHwaccel(form: FormData) {
+  await requireAdmin()
+  const hw = HW.find((h) => h === form.get("hwaccel")) ?? "off"
+  await saveSettings({ hwaccel: hw, hwaccelError: null, updatedAt: new Date() })
+  revalidatePath("/", "layout")
+}
+
+// The Test button: the worker tries the encoder (picked, not necessarily saved) for one second.
+export async function testHwaccel(hw: string) {
+  await requireAdmin()
+  const pick = HW.find((h) => h === hw) ?? "off"
+  return testHardware(pick)
+}
+
 // Removes every copy and switches copies off, or the sweep would start making them again.
 export async function deleteVideoCopies() {
   await requireAdmin()
@@ -786,7 +803,7 @@ const RESETTABLE: SettingKey[] = [
   "convertMaxBytes",
   "convertMaxSeconds",
   "convertDailyMinutes",
-  "convertHwaccel",
+  "hwaccel",
   "githubOauthClientId",
   "githubOauthClientSecret",
   "importToolEnabled",

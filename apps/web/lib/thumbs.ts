@@ -5,7 +5,7 @@ import type { BundledLanguage } from "shiki"
 
 import { previewUrl } from "@/app/(app)/upload-actions"
 import { coverArt } from "@/lib/cover-art"
-import { previewKind, thumbable, type PreviewKind } from "@/lib/file-rules"
+import { isRaw, previewKind, thumbable, type PreviewKind } from "@/lib/file-rules"
 
 const SIZE = 480
 const TIMEOUT = 20_000
@@ -313,7 +313,8 @@ export function ensureThumb(f: ThumbFile, file?: Blob) {
   let job = jobs.get(f.version)
   if (!job) {
     job = slot(async () => {
-      const src = file ?? (await previewUrl(f.id, f.version))
+      // A RAW file is drawn from the server's JPEG preview, not its own bytes.
+      const src = (isRaw(f.name) ? undefined : file) ?? (await previewUrl(f.id, f.version))
       if (!src) return null
       return save(f, await makeThumb(src, kind, f.name, f.size))
     }).catch(() => null)

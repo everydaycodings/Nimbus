@@ -7,7 +7,8 @@ import { fileVersions, nodes } from "@/lib/db/schema"
 import { accessOne, atLeast, folderOwner, viewable } from "@/lib/access"
 import { recordOne } from "@/lib/activity"
 import { getPath, markOpened, openableFile, UUID } from "@/lib/files"
-import { formatBytes, zipName } from "@/lib/file-rules"
+import { formatBytes, isRaw, zipName } from "@/lib/file-rules"
+import { previewImageUrl } from "@/lib/image-preview"
 import { officeAction, signWopi } from "@/lib/office"
 import { checkStorage, spaceLeft } from "@/lib/quota"
 import type { Quality } from "@/lib/playback-rules"
@@ -571,6 +572,8 @@ export async function previewUrl(
   const file = await openableFile(me.id, id, v)
   if (!file) return null
   if (open) await markOpened(me.id, id)
+  // Camera RAW: the browser can't draw it, so it gets the JPEG preview.
+  if (isRaw(file.name)) return previewImageUrl(file, 3600)
   const pdf = file.mime === "application/pdf"
   // A video's data-saver copy, or the original when it has none.
   if (quality) return streamUrl(file, quality, { inline: pdf })

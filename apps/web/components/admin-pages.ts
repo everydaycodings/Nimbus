@@ -636,6 +636,12 @@ export const ADMIN_SETTINGS: {
     keywords: "video transcode 720p 480p data saver ffmpeg cast mobile data size limit",
   },
   {
+    id: "hwaccel",
+    label: "Hardware acceleration",
+    href: "/admin/system/ocr",
+    keywords: "gpu vaapi nvenc nvidia qsv intel amd video encoding ffmpeg transcode converter thumbnails graphics card",
+  },
+  {
     id: "toast-position",
     label: "Action message position",
     href: "/admin/system/appearance",

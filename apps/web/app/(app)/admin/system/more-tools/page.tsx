@@ -139,7 +139,7 @@ export default async function MoreToolsAdminPage() {
           <input type="checkbox" id="cleanupToolEnabled" name="cleanupToolEnabled" defaultChecked={s.cleanupToolEnabled} className={CHECK} />
         </SettingRow>
       </SettingsForm>
-      <SettingsForm action={setConvertTool} title="Media converter" description="Members convert, compress and trim video, audio and images. The worker runs ffmpeg, so heavy use takes CPU from everything else.">
+      <SettingsForm action={setConvertTool} title="Media converter" description="Members convert, compress and trim video, audio and images. The worker runs ffmpeg, so heavy use takes CPU from everything else. To use the graphics card, see Hardware acceleration under Text in images.">
         <SettingRow
           id="convert-enabled"
           label="Allow the media converter"
@@ -195,20 +195,6 @@ export default async function MoreToolsAdminPage() {
           reset={reset("convertDailyMinutes")}
         >
           <Input id="convertDailyMinutes" name="convertDailyMinutes" type="number" min={0} step={1} defaultValue={s.convertDailyMinutes} />
-        </SettingRow>
-        <SettingRow
-          id="convert-hwaccel"
-          label="Hardware video encoding"
-          htmlFor="convertHwaccel"
-          hint="The server needs the device (/dev/dri for VAAPI, an NVIDIA runtime for NVENC). If it fails, conversion falls back to software."
-          tip={{ does: "Encodes video on the graphics card instead of the CPU.", affects: "Video conversions, not GIFs, audio or images.", default: "Off" }}
-          reset={reset("convertHwaccel")}
-        >
-          <select id="convertHwaccel" name="convertHwaccel" defaultValue={s.convertHwaccel} className="h-8 w-full rounded-lg border border-input bg-input/30 px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-            <option value="off">Off (software)</option>
-            <option value="vaapi">VAAPI (Intel, AMD)</option>
-            <option value="nvenc">NVENC (NVIDIA)</option>
-          </select>
         </SettingRow>
       </SettingsForm>
       <SettingsForm action={setRegistryTools} title="Registry tools" description="Members trim old tags and untagged images with rules, and mirror images from other registries. Needs the container registry.">

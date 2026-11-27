@@ -166,3 +166,20 @@ export function ago(iso: string, now: number) {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`
   return `${Math.round(s / 86400)} days ago`
 }
+
+// Admin → Health → Background queues: one row per queue. oldestMs: how long the longest-waiting job has waited, null when nothing waits.
+export type QueueBacklog = { name: string; label: string; waiting: number; active: number; failed: number; oldestMs: number | null }
+
+// "2 min", "3 h", a dash when nothing is waiting.
+export function waitText(ms: number | null) {
+  if (ms === null) return "\u2014"
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s} s`
+  if (s < 3600) return `${Math.round(s / 60)} min`
+  if (s < 86400) return `${Math.round(s / 3600)} h`
+  return `${Math.round(s / 86400)} days`
+}
+
+// Jobs left waiting for over this long mean the worker isn't keeping up (or isn't running).
+export const STUCK_MS = 10 * 60_000
+export const backlogStuck = (q: QueueBacklog) => q.oldestMs !== null && q.oldestMs > STUCK_MS

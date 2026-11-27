@@ -66,3 +66,14 @@ test("incidents are runs of failures, newest first", () => {
     ]
   )
 })
+
+import { backlogStuck, waitText } from "./health-rules.ts"
+
+test("backlog wait reads in plain units", () => {
+  assert.equal(waitText(null), "\u2014")
+  assert.equal(waitText(12_000), "12 s")
+  assert.equal(waitText(5 * 60_000), "5 min")
+  assert.equal(waitText(3 * 3600_000), "3 h")
+  assert.ok(backlogStuck({ name: "x", label: "x", waiting: 1, active: 0, failed: 0, oldestMs: 11 * 60_000 }))
+  assert.ok(!backlogStuck({ name: "x", label: "x", waiting: 0, active: 0, failed: 0, oldestMs: null }))
+})

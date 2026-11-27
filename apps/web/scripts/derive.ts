@@ -1,6 +1,8 @@
 // Thumbnails and search text for files no browser handled: WebDAV and API
 // uploads queue a "derive" job (lib/redis.ts enqueueDerive), and the minute
 // sweep catches the rest. Runs in npm run worker, beside the indexer.
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import sharp from "sharp"
 
 import { exifGps, exifTakenAt } from "../lib/exif.ts"
@@ -9,14 +11,39 @@ import {
   MEDIA_MIME_RE,
   MEDIA_NAME_RE,
   NOT_MEDIA_NAME_RE,
+  VIDEO,
   isJunk,
+  isRaw,
   previewKind,
 } from "../lib/file-rules.ts"
+import { toJpeg } from "../lib/image-preview.ts"
+import { nice } from "../lib/nice.ts"
+import { previewKey } from "../lib/playback-rules.ts"
+import { rawTags } from "../lib/raw-preview.ts"
+import { presignGet, putObject } from "../lib/s3.ts"
 import { MAX_BODY, sourceOf } from "../lib/extract.ts"
 import { ocrGroups, smartRules } from "@nimbus/shared/smart-groups"
 import { saveThumb } from "../lib/thumb-store.ts"
 import { serverThumb, serverThumbable } from "../lib/thumbs-server.ts"
 import { indexFile, read, sha256Of, sql, type IndexFile } from "./indexer.ts"
+
+const run = promisify(execFile)
+
+// What the worker can draw a thumbnail for: what serverThumb does, camera RAW (its embedded preview), and videos (one frame).
+const canThumb = (kind: ReturnType<typeof previewKind>, name: string) =>
+  serverThumbable(kind) || kind === "video" || isRaw(name)
+
+// A frame one second in (the first frame for clips shorter than that), as JPEG. Software decode: always works.
+async function videoFrame(url: string) {
+  for (const ss of ["1", "0"]) {
+    const { stdout } = await run(
+      ...nice("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-ss", ss, "-i", url, "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "pipe:1"]),
+      { encoding: "buffer", maxBuffer: 64 * 1024 ** 2, timeout: 2 * 60_000 }
+    ).catch(() => ({ stdout: Buffer.alloc(0) }))
+    if (stdout.length) return stdout
+  }
+  return null
+}
 
 type Row = IndexFile & { thumb: string | null; indexed: boolean }
 
@@ -36,10 +63,16 @@ const limits = () =>
 // Skips anything a browser already did: a thumbnail that's no longer null, or text.
 async function deriveRow(f: Row) {
   const kind = previewKind(f.mime, f.name)
-  const thumb = f.thumb === null && serverThumbable(kind)
+  const thumb = f.thumb === null && canThumb(kind, f.name)
   // Videos are read by the indexer's sweep, from a URL, not here.
   const index = !f.indexed && sourceOf(kind) !== null
   if (!thumb && !index) return
+  // A video's frame is read from a URL; nothing is downloaded.
+  if (thumb && kind === "video") {
+    const frame = await videoFrame(await presignGet(f.key, f.name, { expiresIn: 3600 }))
+    await saveThumb(sql, f.key, frame && (await serverThumb(frame, "image")))
+    if (!index) return
+  }
   const size = Number(f.size)
   // Text needs only its start; images and PDFs are read whole.
   const end =
@@ -53,7 +86,14 @@ async function deriveRow(f: Row) {
         throw e
       })
     : new Uint8Array()
-  if (thumb) await saveThumb(sql, f.key, await serverThumb(bytes, kind!))
+  if (thumb && kind !== "video") {
+    if (isRaw(f.name)) {
+      // The 1920 px preview the viewer shows is kept too, so opening a RAW file is quick.
+      const jpg = await toJpeg(bytes, f.name).catch(() => null)
+      if (jpg) await putObject(previewKey(f.key), jpg, "image/jpeg")
+      await saveThumb(sql, f.key, jpg && (await serverThumb(jpg, "image")))
+    } else await saveThumb(sql, f.key, await serverThumb(bytes, kind!))
+  }
   if (index) await indexFile(f, bytes)
 }
 
@@ -62,7 +102,8 @@ export async function derive(versionId: string) {
   const [f] = await sql<
     Row[]
   >`${files()} and n.current_version_id = ${versionId}`
-  if (!f || isJunk(f.name) || Number(f.size) > Number(max)) return
+  // Videos are read by URL, so the size limit (for files read whole) doesn't apply.
+  if (!f || isJunk(f.name) || (Number(f.size) > Number(max) && !VIDEO.test(f.name))) return
   await deriveRow(f)
 }
 
@@ -73,12 +114,12 @@ export async function derive(versionId: string) {
 export async function deriveMisses() {
   const [{ max }] = await limits()
   const rows = await sql<Row[]>`${files()}
-    and v.thumb is null and n.size <= ${max}
+    and v.thumb is null and (n.size <= ${max} or n.name ~* ${VIDEO.source})
     and v.created_at < now() - interval '2 minutes'
     order by n.updated_at desc`
   const todo = rows
     .filter(
-      (f) => !isJunk(f.name) && serverThumbable(previewKind(f.mime, f.name))
+      (f) => !isJunk(f.name) && canThumb(previewKind(f.mime, f.name), f.name)
     )
     .slice(0, 5)
   for (const f of todo)
@@ -121,7 +162,18 @@ export async function exifMisses() {
     let gps: { lat: number; lng: number } | null = null
     let width: number | null = null
     let height: number | null = null
-    if (IMAGE.test(f.name) && Number(f.size) > 0) {
+    if (isRaw(f.name) && Number(f.size) > 0) {
+      // sharp can't read RAW; exiftool can. ponytail: the first 8 MB only, so a file with its tags at the end keeps the upload time.
+      try {
+        ;({ taken, gps, width, height } = await rawTags(await read(f.key, Math.min(Number(f.size), 8 * 1024 ** 2)), f.name))
+      } catch (e) {
+        const err = e as Error
+        if (err.name !== "NoSuchKey") {
+          console.error(`${f.name}: ${err.message}`)
+          continue
+        }
+      }
+    } else if (IMAGE.test(f.name) && Number(f.size) > 0) {
       try {
         const head = await read(f.key, Math.min(Number(f.size), 512 * 1024))
         const meta = await sharp(head, { limitInputPixels: false }).metadata()

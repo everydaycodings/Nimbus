@@ -9,7 +9,7 @@ export type Quality = (typeof QUALITIES)[number]
 // The ~1920 px JPEG a TV shows for a photo, made on first cast and kept.
 export const PREVIEW_PX = 1920
 export const previewKey = (key: string) => `previews/${key}.${PREVIEW_PX}.jpg`
-export const RAW_EXT = /\.(dng|cr2|cr3|nef|nrw|arw|orf|rw2|raf|pef|srw|3fr|erf|mrw)$/i
+export { RAW as RAW_EXT } from "./file-rules.ts"
 
 export const renditionKey = (key: string, height: number) =>
   `renditions/${key}.${height}.mp4`

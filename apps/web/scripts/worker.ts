@@ -4,7 +4,7 @@
 // (POST /api/health/run, /api/jobs). The search indexer and server-made
 // thumbnails (scripts/derive.ts) and video copies (scripts/transcode.ts) run here, since they're heavy and native.
 // Run: npm run worker
-import { Worker } from "bullmq"
+import { Worker as BullWorker, type Processor, type WorkerOptions } from "bullmq"
 import { request as httpRequest } from "node:http"
 import { request as httpsRequest } from "node:https"
 import postgres from "postgres"
@@ -30,7 +30,9 @@ import {
   workerConnection,
 } from "../lib/redis.ts"
 import { signToken } from "../lib/upload-rules.ts"
+import { parseQueues, takes } from "../lib/worker-queues.ts"
 import { convert, convertBoot } from "./convert.ts"
+import { hwTest } from "./hwaccel.ts"
 import { derive, deriveMisses, exifMisses, hashMisses } from "./derive.ts"
 import { fetchLang } from "../lib/extract.ts"
 import { docsStatus, docsSweep } from "./documents.ts"
@@ -39,6 +41,17 @@ import { faceCluster, mlSweep, mlStatus } from "./ml.ts"
 import { transcode, transcodeMisses } from "./transcode.ts"
 
 const app = process.env.BETTER_AUTH_URL ?? "http://localhost:3000"
+
+// WORKER_QUEUES=library,scan,transcode,convert makes this process take only those queues (default: all), so a second
+// worker can carry the heavy ones. A queue left out is built but never started. The schedule (repeatable jobs, the
+// search indexer) belongs to whichever worker takes `jobs`; run that on exactly one worker.
+const queues = parseQueues(process.env.WORKER_QUEUES)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const Worker = class extends BullWorker<any> {
+  constructor(name: string, processor: Processor<any>, opts: WorkerOptions) {
+    super(name, processor, { ...opts, autorun: takes(queues, name) })
+  }
+}
 
 // Saving a new interval in the admin panel reschedules too, so this only
 // matters for the first start.
@@ -372,6 +385,8 @@ const jobs = new Worker(
     if (job.name === "index") return index()
     if (job.name === "face-cluster") return faceCluster()
     if (job.name === "ocr-langs") return ocrLangs(job.data.langs)
+    // Runs here, not in the app: this is the process that has the graphics device.
+    if (job.name === "hw-test") return hwTest(job.data.hw)
     const res = await fetch(`${app}/api/jobs`, {
       method: "POST",
       headers: {

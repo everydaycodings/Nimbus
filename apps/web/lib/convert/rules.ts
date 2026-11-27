@@ -1,7 +1,7 @@
 // Media Converter rules shared by the page, the app and the worker (scripts/convert.ts). Plain module: no imports from the app.
 import { AUDIO, IMAGE, VIDEO } from "../file-rules.ts"
 
-export type Hw = "off" | "vaapi" | "nvenc"
+export type Hw = "off" | "vaapi" | "nvenc" | "qsv"
 export type AudioFormat = "mp3" | "m4a" | "opus" | "flac" | "wav"
 export type ImageFormat = "jpg" | "png" | "webp" | "avif"
 export type Preset =
@@ -104,7 +104,26 @@ const VCODEC = {
   off: { h264: "libx264", h265: "libx265", av1: "libsvtav1" },
   vaapi: { h264: "h264_vaapi", h265: "hevc_vaapi", av1: "av1_vaapi" },
   nvenc: { h264: "h264_nvenc", h265: "hevc_nvenc", av1: "av1_nvenc" },
+  qsv: { h264: "h264_qsv", h265: "hevc_qsv", av1: "av1_qsv" },
 } as const
+
+export const HW_MODES = ["off", "vaapi", "nvenc", "qsv"] as const
+const DRI = "/dev/dri/renderD128"
+
+// The video-encoder part of an ffmpeg command for one hardware mode: `pre` goes before -i, `vf` joins the filter chain
+// (hardware upload), `enc` is the codec and quality. Shared by the converter, the data-saver copies and the Test button.
+export function videoArgs(hw: Hw, codec: "h264" | "h265" | "av1" = "h264", o: { crf?: number; kbps?: number | null } = {}) {
+  const q = String(o.crf ?? (codec === "av1" ? 32 : codec === "h265" ? 28 : 23))
+  const pre = hw === "vaapi" ? ["-vaapi_device", DRI] : hw === "qsv" ? ["-init_hw_device", "qsv=hw", "-filter_hw_device", "hw"] : []
+  const vf = hw === "vaapi" ? ["format=nv12", "hwupload"] : hw === "qsv" ? ["format=nv12", "hwupload=extra_hw_frames=64", "format=qsv"] : []
+  const enc = ["-c:v", VCODEC[hw][codec]]
+  if (o.kbps) enc.push("-b:v", `${o.kbps}k`)
+  if (hw === "off") {
+    if (!o.kbps) enc.push("-crf", q)
+    enc.push(...(codec === "av1" ? ["-preset", "8"] : ["-preset", "veryfast"]), "-pix_fmt", "yuv420p")
+  } else if (!o.kbps) enc.push(hw === "vaapi" ? "-qp" : hw === "qsv" ? "-global_quality" : "-cq", q)
+  return { pre, vf, enc }
+}
 
 // How long the output runs, for % and the target-size bitrate.
 export const outSeconds = (p: Preset, duration: number) => {
@@ -119,7 +138,8 @@ export const outSeconds = (p: Preset, duration: number) => {
 export function ffmpegArgs(p: Exclude<Preset, { kind: "image" }>, o: { input: string; out: string; duration: number | null; hw?: Hw }): string[] {
   const hw = p.kind === "video" ? (o.hw ?? "off") : "off"
   const a = ["-nostdin", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats", "-y"]
-  if (hw === "vaapi") a.push("-vaapi_device", "/dev/dri/renderD128")
+  const v = videoArgs(hw, p.kind === "video" ? p.codec : "h264", { crf: p.kind === "video" ? p.crf : undefined, kbps: null })
+  a.push(...v.pre)
   const start = "start" in p ? p.start : undefined
   if (start) a.push("-ss", String(start))
   a.push("-i", o.input)
@@ -144,18 +164,12 @@ export function ffmpegArgs(p: Exclude<Preset, { kind: "image" }>, o: { input: st
   }
   const vf: string[] = []
   if (p.height) vf.push(`scale=-2:min(${p.height}\\,ih)`)
-  if (hw === "vaapi") vf.push("format=nv12", "hwupload")
+  vf.push(...v.vf)
   a.push("-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn")
   if (vf.length) a.push("-vf", vf.join(","))
-  a.push("-c:v", VCODEC[hw][p.codec])
   const kbps = p.targetMb && o.duration ? Math.max(100, Math.floor((p.targetMb * 8192) / outSeconds(p, o.duration) - 128)) : null
-  if (kbps) a.push("-b:v", `${kbps}k`)
-  const q = String(p.crf ?? (p.codec === "av1" ? 32 : p.codec === "h265" ? 28 : 23))
-  if (hw === "off") {
-    if (!kbps) a.push("-crf", q)
-    a.push(...(p.codec === "av1" ? ["-preset", "8"] : ["-preset", "veryfast"]), "-pix_fmt", "yuv420p")
-    if (p.codec === "h265" && p.container === "mp4") a.push("-tag:v", "hvc1")
-  } else if (!kbps) a.push(hw === "vaapi" ? "-qp" : "-cq", q)
+  a.push(...videoArgs(hw, p.codec, { crf: p.crf, kbps }).enc)
+  if (hw === "off" && p.codec === "h265" && p.container === "mp4") a.push("-tag:v", "hvc1")
   a.push("-c:a", "aac", "-b:a", "128k", "-ac", "2")
   if (p.container === "mp4") a.push("-movflags", "+faststart")
   a.push(o.out)

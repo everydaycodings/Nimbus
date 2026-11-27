@@ -13,8 +13,10 @@ import { promisify } from "node:util"
 import sharp from "sharp"
 
 import { ffmpegArgs, extOf, HEIC, mimeOf, outSeconds, progressOf, type Hw, type Preset } from "../lib/convert/rules.ts"
+import { nice } from "../lib/nice.ts"
 import { presignGet, putStream } from "../lib/s3.ts"
 import { signToken } from "../lib/upload-rules.ts"
+import { withHw } from "./hwaccel.ts"
 import { sql } from "./indexer.ts"
 
 const run = promisify(execFile)
@@ -44,7 +46,7 @@ async function duration(url: string) {
 
 function ffmpeg(args: string[], jobId: string, total: number) {
   return new Promise<void>((resolve, reject) => {
-    const p = spawn("nice", ["-n", "19", "ffmpeg", ...args], { stdio: ["ignore", "pipe", "pipe"] })
+    const p = spawn(...nice("ffmpeg", args), { stdio: ["ignore", "pipe", "pipe"] })
     let err = ""
     let buf = ""
     let block: Record<string, string> = {}
@@ -112,7 +114,7 @@ export async function convert(jobId: string) {
     from convert_jobs j left join nodes n on n.id = j.input_node_id where j.id = ${jobId}`
   if (!j || j.status !== "queued") return
   const [s] = await sql<{ on: boolean; maxSeconds: number | null; daily: number; hw: Hw }[]>`
-    select convert_tool_enabled as on, convert_max_seconds as "maxSeconds", convert_daily_minutes as daily, convert_hwaccel as hw from settings`
+    select convert_tool_enabled as on, convert_max_seconds as "maxSeconds", convert_daily_minutes as daily, hwaccel as hw from settings`
   // Cancelled between the queue and here: the row is no longer queued.
   const claimed = await sql`update convert_jobs set status = 'running', started_at = now(), progress = 0 where id = ${jobId} and status = 'queued' returning id`
   if (!claimed.length) return
@@ -138,12 +140,7 @@ export async function convert(jobId: string) {
       await sql`update convert_jobs set seconds = ${Math.ceil(total)} where id = ${jobId}`
       const go = (hw: Hw) => ffmpeg(ffmpegArgs(p, { input: url, out, duration: length, hw }), jobId, total)
       // Hardware encoding is the admin's choice for video; if it fails (no device, a codec the card lacks) software takes over.
-      if (p.kind === "video" && s.hw !== "off")
-        await go(s.hw).catch((e) => {
-          if (e instanceof Cancelled) throw e
-          return go("off")
-        })
-      else await go("off")
+      await withHw(p.kind === "video" ? s.hw : "off", go, (e) => e instanceof Cancelled)
     }
     const size = (await stat(out)).size
     if (!size) throw new Failure("The conversion made an empty file.")

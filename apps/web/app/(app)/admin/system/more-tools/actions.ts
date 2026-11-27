@@ -41,14 +41,12 @@ export async function setConvertTool(form: FormData) {
   await requireAdmin()
   const bytes = whole(form, "convertMaxMb", 0, 10_000_000, 0)
   const seconds = whole(form, "convertMaxMinutes", 0, 100_000, 0)
-  const hw = String(form.get("convertHwaccel"))
   await saveSettings({
     convertToolEnabled: form.get("convertToolEnabled") === "on",
     convertConcurrency: whole(form, "convertConcurrency", 1, 8, 1),
     convertMaxBytes: bytes > 0 ? bytes * 1024 * 1024 : null,
     convertMaxSeconds: seconds > 0 ? seconds * 60 : null,
     convertDailyMinutes: whole(form, "convertDailyMinutes", 0, 100_000, 0),
-    convertHwaccel: hw === "vaapi" || hw === "nvenc" ? hw : "off",
     updatedAt: new Date(),
   })
   revalidatePath("/", "layout")

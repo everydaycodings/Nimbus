@@ -5,7 +5,8 @@ import { and, count, eq, gt, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
 import { linkEvents } from "@/lib/db/schema"
 import { message, sendInBackground } from "@/lib/email"
-import { formatBytes, typeAllowed, typesLabel } from "@/lib/file-rules"
+import { formatBytes, isRaw, typeAllowed, typesLabel } from "@/lib/file-rules"
+import { previewImageUrl } from "@/lib/image-preview"
 import {
   clientIp,
   dropAllowed,
@@ -75,6 +76,7 @@ export async function linkPreviewUrl(
   if (!link?.allowView) return null
   const node = await linkNode(link, String(id))
   if (node?.kind !== "file" || !node.key) return null
+  if (isRaw(node.name)) return previewImageUrl({ key: node.key, name: node.name }, 3600)
   const pdf = node.mime === "application/pdf"
   if (quality) return streamUrl({ key: node.key, name: node.name }, quality)
   return presignGet(node.key, node.name, {
