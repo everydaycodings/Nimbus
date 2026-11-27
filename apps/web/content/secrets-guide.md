@@ -26,82 +26,9 @@ Two kinds of credential exist, and they behave differently:
 
 ## CLI
 
-The `nimbus` command comes in three forms. Pick one:
+The `nimbus` command line covers Secrets, your files and the container registry. How to install it, sign in, and its settings and exit codes are in the [command line guide](cli.md). This section covers the Secrets commands.
 
-| Form | Install | Has |
-|---|---|---|
-| Node CLI | Node 20 or newer | Everything |
-| Go binary | One static file, no runtime | Everything, plus `version` |
-| `nimbus.sh` | `curl` and `bash`, plus `jq` or `python3` | `run`, `export`, `agent`, `ssh cert`, `dynamic`, `kms` with a token (no `login`, `share`, `webhooks`, `push`) |
-
-### Install
-
-Your server hands out every form. No sign-in is needed to download, and nothing comes from npm.
-
-Quickest: one line picks the right build for the machine and puts `nimbus` on your PATH (run it again to update):
-
-```bash
-curl -fsSL https://nimbus.example.com/cli/install.sh | sh          # Linux, macOS
-```
-
-```powershell
-irm https://nimbus.example.com/cli/install.ps1 | iex               # Windows
-```
-
-It installs to `/usr/local/bin` when that's writable, otherwise `~/.local/bin` (set `NIMBUS_INSTALL_DIR` to choose). Then `nimbus login --server https://nimbus.example.com`.
-
-Node CLI, as a package (puts `nimbus` on your PATH):
-
-```bash
-npm install -g https://nimbus.example.com/cli/download/nimbus-cli.tgz
-nimbus --help
-```
-
-Or as one file, nothing installed:
-
-```bash
-curl -fsSL -o nimbus.mjs https://nimbus.example.com/cli/download/nimbus.mjs
-node nimbus.mjs whoami
-```
-
-Go binary: your server hands out builds for Linux, macOS and Windows (amd64 and arm64) at `/cli/download/nimbus-<os>-<arch>`. The page in the app lists the ones it has. No sign-in is needed to download.
-
-```bash
-curl -fsSL -o /usr/local/bin/nimbus \
-  https://nimbus.example.com/cli/download/nimbus-linux-amd64
-chmod +x /usr/local/bin/nimbus
-nimbus version
-```
-
-<!-- app:downloads -->
-
-The Docker image builds all of these. If you run Nimbus from a checkout and the list above is empty, build them once with `npm run cli:build` (Docker is needed for the Go builds; Go itself is not).
-
-Shell script, nothing to install:
-
-```bash
-curl -fsSL https://nimbus.example.com/api/v1/secrets/cli/nimbus.sh \
-  | NIMBUS_SERVER=https://nimbus.example.com NIMBUS_TOKEN=nms_… \
-    bash -s -- run --project web --env production -- ./start.sh
-```
-
-An admin can switch the CLI off for the whole server (Admin, Secrets). Sign-ins and downloads then answer `403`.
-
-### Sign in
-
-On your own computer, sign in as yourself:
-
-```bash
-nimbus login --server https://nimbus.example.com
-# Open https://nimbus.example.com/secrets/cli?code=ABCD-1234
-# and confirm the code ABCD-1234
-```
-
-Open the link in a browser where you are signed in to Nimbus and press Approve. The code lasts about two minutes and works once. The terminal then stores a token in `~/.config/nimbus/config.json` (mode 600). `nimbus whoami` shows who you are and `nimbus logout` revokes the token. In the app, the devices signed in as you are listed here with a Sign out button each.
-
-<!-- app:devices -->
-
-On servers and in CI skip `login` and set `NIMBUS_TOKEN` to a [machine token](#machine-tokens).
+On servers and in CI, skip `nimbus login` and set `NIMBUS_TOKEN` to a [machine token](#machine-tokens). `nimbus.sh`, the bash form, runs `run`, `export`, `agent`, `ssh cert`, `dynamic` and `kms` with a token.
 
 ### Pick a project and environment
 
@@ -179,44 +106,7 @@ nimbus push run --env production
 
 `ssh cert`, `dynamic` and `kms` work the same in `nimbus.sh`. `share`, `webhooks` and `push` are in the Node CLI and the Go binary. Details for each are in [SSH](#ssh), [Dynamic secrets, KMS and share links](#dynamic-secrets-kms-and-share-links), [Webhooks](#webhooks) and [Server push over SSH](#server-push-over-ssh).
 
-### Your files
-
-`nimbus login` also asks for access to your files (the approval page says so). The same sign-in then moves files in and out of My files, in the Node CLI, the Go binary and `nimbus.sh`:
-
-```bash
-nimbus upload ~/Documents/taxes --to Backup          # resumable, 4 at a time (-j 8), skips files Nimbus already has
-nimbus upload ~/Pictures --photos                    # into Camera/YYYY/MM, like phone backup
-nimbus upload ~/Takeout/"Google Photos" --photos --takeout --album-per-folder
-nimbus download Backup/taxes ~/restore               # a folder comes down whole; a rerun continues
-nimbus ls Backup   |   nimbus mkdir Backup/2026   |   nimbus mv Backup/a.pdf Backup/2026   |   nimbus rm Backup/old
-nimbus sync ~/site Sites/site --dry-run              # one-way mirror: new and changed files go up, extras go to the trash
-```
-
-Nothing is ever deleted for good: `rm` and `sync` use the trash. `--takeout` reads Google Takeout's `.json` files for the date taken, position and description. Details in `packages/cli/CONTRACT.md`.
-
-### Config files and environment variables
-
-| Name | Meaning |
-|---|---|
-| `NIMBUS_TOKEN` | The token to use. Wins over the saved sign-in. |
-| `NIMBUS_SERVER` | The server address. Wins over `.nimbus.json` and the saved sign-in. `--server` wins over this. |
-| `NIMBUS_PROJECT` | Default project (after `--project`, before `.nimbus.json`). |
-| `NIMBUS_ENV` | Default environment (same order). |
-| `NIMBUS_CONFIG_DIR` | Where the sign-in is kept. Default `$XDG_CONFIG_HOME/nimbus`, then `~/.config/nimbus`. |
-
-Files: `~/.config/nimbus/config.json` (server and token, written by `login`) and `.nimbus.json` in the working directory (project, env, path, optionally `server`).
-
-### Exit codes
-
-| Code | Meaning |
-|---|---|
-| 0 | Success |
-| 1 | Error, including a failed `kms verify` |
-| 2 | Wrong usage or a missing flag, server or format |
-| 3 | Your Secrets section is locked. Unlock it in the web app. |
-| 4 | Not signed in, or the token was rejected |
-| 127 | `run` could not start the command |
-| 128+n | `run` only: the command died from signal n |
+Environment variables, config files and exit codes are listed in the [command line guide](cli.md#settings-and-exit-codes).
 
 ## Machine tokens
 
@@ -898,7 +788,7 @@ In the web app press **Issue certificate** on the SSH CA tab. The tab lists ever
 
 ### Browser terminal and saved hosts
 
-On the **SSH** tab, hosts store a name, address, user and a key or a certificate from the CA. **Open terminal** starts a shell in the browser (xterm.js). It needs an unlocked Secrets session and the Developer or Admin role. Start, end, host and duration are audited, and the host key seen first is pinned. A host can have a jump host (one hop): Nimbus connects to the jump host and opens the shell on the target through it, so the target only needs to be reachable from the jump host. **Export** gives a `~/.ssh/config` block, with `ProxyJump` for such hosts, so `ssh <name>` works the same way from a laptop. Self-hosters: the terminal needs the `ssh-terminal` service from `docker-compose.yml` and the `/ssh-ws` block in nginx (see the README).
+On the **SSH** tab, hosts store a name, address, user and a key or a certificate from the CA. **Open terminal** starts a shell in the browser (xterm.js). It needs an unlocked Secrets session and the Developer or Admin role. Start, end, host and duration are audited, and the host key seen first is pinned. A host can have a jump host (one hop): Nimbus connects to the jump host and opens the shell on the target through it, so the target only needs to be reachable from the jump host. **Export** gives a `~/.ssh/config` block, with `ProxyJump` for such hosts, so `ssh <name>` works the same way from a laptop. Self-hosters: the terminal needs the `ssh-terminal` service from `docker-compose.yml` and the `/ssh-ws` block in nginx (see [SSH keys, CA and browser terminal](#ssh-keys-ca-and-browser-terminal)).
 
 ## Certificates
 
@@ -1004,3 +894,31 @@ nimbus share revoke SHARE_ID
 - **Leaks.** Nimbus can scan for secrets that have been exposed (the Leaks page in the top bar). If a token or secret leaks, revoke the token, rotate the value, then check the audit log.
 - **Transport.** Use `https://` for your server. A token sent over plain HTTP can be read by anyone on the path.
 - **The `.env` file** the agent writes is mode 600. Keep it out of images, backups and version control.
+
+## SSH keys, CA and browser terminal
+
+This part is for whoever runs the Nimbus server. How members use the SSH CA, certificates and saved hosts is in [SSH](#ssh) above.
+
+Each Secrets project can store SSH keys and hosts, run an SSH certificate authority and open a terminal to a saved host in the browser.
+
+### The ssh-terminal service
+
+The browser terminal needs the `ssh-terminal` service. It ships in `docker-compose.yml` and listens on port 3406. Next can't upgrade WebSockets, so this small process bridges xterm.js in the browser to an `ssh2` shell on the server, and nginx forwards `/ssh-ws` to it. See [install.md](install.md) for the services.
+
+- Sites set up before this feature need `sudo production_script/setup-nginx.sh` run again to get the `/ssh-ws` block.
+- The browser opens its WebSocket at `wss://<DOMAIN>/ssh-ws`. To change that address, set `SSH_TERMINAL_URL` ([configuration.md](configuration.md)).
+- At most `SSH_TERMINAL_MAX` sessions run at once (default 100).
+
+### Who can do what
+
+| Role | Can |
+|---|---|
+| Admin, Developer | Open a terminal, ask for SSH certificates, see private keys |
+| Viewer, or limited to some environments | See public keys only |
+
+A terminal session needs an unlocked Secrets session as well as the role.
+
+### What is recorded
+
+- Each session's start, end, host and duration are audited.
+- The first host key seen for a host is pinned. If the host's key changes later, the connection is refused. If that is expected, edit the host and tick **Trust a new host key**.

@@ -26,82 +26,9 @@ Two kinds of credential exist, and they behave differently:
 
 ## CLI
 
-The `nimbus` command comes in three forms. Pick one:
+The `nimbus` command line covers Secrets, your files and the container registry. How to install it, sign in, and its settings and exit codes are in the [command line guide](cli.md). This section covers the Secrets commands.
 
-| Form | Install | Has |
-|---|---|---|
-| Node CLI | Node 20 or newer | Everything |
-| Go binary | One static file, no runtime | Everything except `registry build`, plus `version` |
-| `nimbus.sh` | `curl` and `bash`, plus `jq` or `python3` | `run`, `export`, `agent`, `ssh cert`, `dynamic`, `kms` with a token (no `login`, `share`, `webhooks`, `push`) |
-
-### Install
-
-Your server hands out every form. No sign-in is needed to download, and nothing comes from npm.
-
-Quickest: one line picks the right build for the machine and puts `nimbus` on your PATH (run it again to update):
-
-```bash
-curl -fsSL https://nimbus.example.com/cli/install.sh | sh          # Linux, macOS
-```
-
-```powershell
-irm https://nimbus.example.com/cli/install.ps1 | iex               # Windows
-```
-
-It installs to `/usr/local/bin` when that's writable, otherwise `~/.local/bin` (set `NIMBUS_INSTALL_DIR` to choose). Then `nimbus login --server https://nimbus.example.com`.
-
-Node CLI, as a package (puts `nimbus` on your PATH):
-
-```bash
-npm install -g https://nimbus.example.com/cli/download/nimbus-cli.tgz
-nimbus --help
-```
-
-Or as one file, nothing installed:
-
-```bash
-curl -fsSL -o nimbus.mjs https://nimbus.example.com/cli/download/nimbus.mjs
-node nimbus.mjs whoami
-```
-
-Go binary: your server hands out builds for Linux, macOS and Windows (amd64 and arm64) at `/cli/download/nimbus-<os>-<arch>`. The page in the app lists the ones it has. No sign-in is needed to download.
-
-```bash
-curl -fsSL -o /usr/local/bin/nimbus \
-  https://nimbus.example.com/cli/download/nimbus-linux-amd64
-chmod +x /usr/local/bin/nimbus
-nimbus version
-```
-
-<!-- app:downloads -->
-
-The Docker image builds all of these. If you run Nimbus from a checkout and the list above is empty, build them once with `npm run cli:build` (Docker is needed for the Go builds; Go itself is not).
-
-Shell script, nothing to install:
-
-```bash
-curl -fsSL https://nimbus.example.com/api/v1/secrets/cli/nimbus.sh \
-  | NIMBUS_SERVER=https://nimbus.example.com NIMBUS_TOKEN=nms_… \
-    bash -s -- run --project web --env production -- ./start.sh
-```
-
-An admin can switch the CLI off for the whole server (Admin, Secrets). Sign-ins and downloads then answer `403`.
-
-### Sign in
-
-On your own computer, sign in as yourself:
-
-```bash
-nimbus login --server https://nimbus.example.com
-# Open https://nimbus.example.com/secrets/cli?code=ABCD-1234
-# and confirm the code ABCD-1234
-```
-
-Open the link in a browser where you are signed in to Nimbus and press Approve. The code lasts about two minutes and works once. The terminal then stores a token in `~/.config/nimbus/config.json` (mode 600). `nimbus whoami` shows who you are and `nimbus logout` revokes the token. In the app, the devices signed in as you are listed here with a Sign out button each.
-
-<!-- app:devices -->
-
-On servers and in CI skip `login` and set `NIMBUS_TOKEN` to a [machine token](#machine-tokens).
+On servers and in CI, skip `nimbus login` and set `NIMBUS_TOKEN` to a [machine token](#machine-tokens). `nimbus.sh`, the bash form, runs `run`, `export`, `agent`, `ssh cert`, `dynamic` and `kms` with a token.
 
 ### Pick a project and environment
 
@@ -179,44 +106,7 @@ nimbus push run --env production
 
 `ssh cert`, `dynamic` and `kms` work the same in `nimbus.sh`. `share`, `webhooks` and `push` are in the Node CLI and the Go binary. Details for each are in [SSH](#ssh), [Dynamic secrets, KMS and share links](#dynamic-secrets-kms-and-share-links), [Webhooks](#webhooks) and [Server push over SSH](#server-push-over-ssh).
 
-### Your files
-
-`nimbus login` also asks for access to your files (the approval page says so). The same sign-in then moves files in and out of My files, in the Node CLI, the Go binary and `nimbus.sh`:
-
-```bash
-nimbus upload ~/Documents/taxes --to Backup          # resumable, 4 at a time (-j 8), skips files Nimbus already has
-nimbus upload ~/Pictures --photos                    # into Camera/YYYY/MM, like phone backup
-nimbus upload ~/Takeout/"Google Photos" --photos --takeout --album-per-folder
-nimbus download Backup/taxes ~/restore               # a folder comes down whole; a rerun continues
-nimbus ls Backup   |   nimbus mkdir Backup/2026   |   nimbus mv Backup/a.pdf Backup/2026   |   nimbus rm Backup/old
-nimbus sync ~/site Sites/site --dry-run              # one-way mirror: new and changed files go up, extras go to the trash
-```
-
-Nothing is ever deleted for good: `rm` and `sync` use the trash. `--takeout` reads Google Takeout's `.json` files for the date taken, position and description. Details in `packages/cli/CONTRACT.md`.
-
-### Config files and environment variables
-
-| Name | Meaning |
-|---|---|
-| `NIMBUS_TOKEN` | The token to use. Wins over the saved sign-in. |
-| `NIMBUS_SERVER` | The server address. Wins over `.nimbus.json` and the saved sign-in. `--server` wins over this. |
-| `NIMBUS_PROJECT` | Default project (after `--project`, before `.nimbus.json`). |
-| `NIMBUS_ENV` | Default environment (same order). |
-| `NIMBUS_CONFIG_DIR` | Where the sign-in is kept. Default `$XDG_CONFIG_HOME/nimbus`, then `~/.config/nimbus`. |
-
-Files: `~/.config/nimbus/config.json` (server and token, written by `login`) and `.nimbus.json` in the working directory (project, env, path, optionally `server`).
-
-### Exit codes
-
-| Code | Meaning |
-|---|---|
-| 0 | Success |
-| 1 | Error, including a failed `kms verify` |
-| 2 | Wrong usage or a missing flag, server or format |
-| 3 | Your Secrets section is locked. Unlock it in the web app. |
-| 4 | Not signed in, or the token was rejected |
-| 127 | `run` could not start the command |
-| 128+n | `run` only: the command died from signal n |
+Environment variables, config files and exit codes are listed in the [command line guide](cli.md#settings-and-exit-codes).
 
 ## Machine tokens
 

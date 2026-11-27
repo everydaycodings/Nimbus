@@ -8,3 +8,8 @@ test("docs/secrets.md and content/secrets-guide.md are identical", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8")
   assert.equal(read("../../content/secrets-guide.md"), read("../../../../docs/secrets.md"))
 })
+
+test("docs/cli.md and content/cli-guide.md are identical", () => {
+  const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8")
+  assert.equal(read("../../content/cli-guide.md"), read("../../../../docs/cli.md"))
+})
