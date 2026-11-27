@@ -1,4 +1,4 @@
-import { notFound, withMember } from "@/lib/api"
+import { notFound, withFiles } from "@/lib/api"
 import { parseQuality } from "@/lib/playback-rules"
 import * as svc from "@/lib/services/uploads"
 import { readyCopyHeights } from "@/lib/video-copies"
@@ -11,7 +11,7 @@ export const GET = (
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const sp = new URL(req.url).searchParams
     const id = (await params).id
     const url = await svc.previewUrl(

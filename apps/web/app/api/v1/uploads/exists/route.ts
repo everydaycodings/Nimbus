@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { json, uuid, withMember } from "@/lib/api"
+import { json, uuid, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/uploads"
 
 const Body = z.object({
@@ -20,7 +20,7 @@ const Body = z.object({
 // Do I already have these? One answer per item, in order: the match or null.
 // Backup asks before sending.
 export const POST = (req: Request) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(req, Body)
     if (b instanceof Response) return b
     return Response.json({ matches: await svc.findExisting(me, b.items) })

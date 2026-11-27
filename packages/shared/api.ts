@@ -444,6 +444,10 @@ export type FinishUploadRequest = {
   uploadUrl?: string
   uploadId?: string
   sha256?: string | null
+  /** The CLI's `--takeout`: from a sidecar. Sets the date taken and position. */
+  meta?: { takenAt?: string; lat?: number; lng?: number; description?: string }
+  /** The CLI's `--album-per-folder`: my album of this name (made on first use). */
+  album?: string
 }
 export type FinishUploadResponse = {
   nodeId?: string

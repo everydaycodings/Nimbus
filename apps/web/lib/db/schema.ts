@@ -2124,6 +2124,8 @@ export const secretCliTokens = pgTable(
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     lastIp: text("last_ip"),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    // What the sign-in may do: "secrets" and/or "files" (the file commands).
+    scopes: text("scopes").array().notNull().default(sql`'{secrets}'::text[]`),
   },
   (t) => [index("secret_cli_tokens_user_idx").on(t.userId)]
 )
@@ -2137,6 +2139,8 @@ export const secretDeviceCodes = pgTable("secret_device_codes", {
   ip: text("ip"),
   status: text("status").notNull().default("pending"),
   userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+  // Asked for at start; becomes the token's scopes.
+  scopes: text("scopes").array().notNull().default(sql`'{secrets}'::text[]`),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: createdAt(),
 })

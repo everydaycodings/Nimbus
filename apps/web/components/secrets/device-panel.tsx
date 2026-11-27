@@ -8,8 +8,8 @@ import { api, errorText } from "@/components/secrets/client"
 import { Confirm } from "@/components/secrets/ui"
 import { Button } from "@/components/ui/button"
 
-type Device = { deviceName: string; ip: string | null; status: string } | null
-type Tok = { id: string; name: string; createdAt: string; lastUsedAt: string | null; lastIp: string | null }
+type Device = { deviceName: string; scopes?: string[]; ip: string | null; status: string } | null
+type Tok = { id: string; name: string; scopes?: string[]; createdAt: string; lastUsedAt: string | null; lastIp: string | null }
 type Bin = { name: string; os: string; arch: string; size: number }
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
@@ -25,7 +25,7 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
   async function reply(allow: boolean) {
     setError(null)
     try {
-      await api("/auth/device/approve", "POST", { code, allow })
+      await api("/../cli/approve", "POST", { code, allow })
       setAnswer(allow ? "approved" : "denied")
       router.refresh()
     } catch (e) {
@@ -44,8 +44,13 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
           <h2 className="text-base font-semibold">Sign in the command line?</h2>
           <p className="text-sm text-pretty text-muted-foreground">
             A terminal on <strong className="text-foreground">{device.deviceName}</strong>
-            {device.ip ? ` (${device.ip})` : ""} asked to act as you in Secrets. Check that this code is the one it shows:
+            {device.ip ? ` (${device.ip})` : ""} asked to act as you. Check that this code is the one it shows:
           </p>
+          <ul className="list-inside list-disc text-sm text-muted-foreground" aria-label="Access requested">
+            {(device.scopes ?? ["secrets"]).map((s) => (
+              <li key={s}>{s === "files" ? "Your files: list, upload, download, move and trash (never delete for good)" : "Secrets, as you"}</li>
+            ))}
+          </ul>
           <p className="font-mono text-2xl tracking-widest" data-testid="device-code">{code.toUpperCase()}</p>
           <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
           <div className="flex gap-2">
@@ -104,7 +109,7 @@ export function Devices({ tokens }: { tokens: Tok[] }) {
               <div className="min-w-0 flex-1 basis-48">
                 <p className="truncate text-sm font-medium">{t.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  Signed in {when(t.createdAt)} · {t.lastUsedAt ? `last used ${when(t.lastUsedAt)}${t.lastIp ? ` from ${t.lastIp}` : ""}` : "never used"}
+                  Signed in {when(t.createdAt)} · {(t.scopes ?? ["secrets"]).join(" + ")} · {t.lastUsedAt ? `last used ${when(t.lastUsedAt)}${t.lastIp ? ` from ${t.lastIp}` : ""}` : "never used"}
                 </p>
               </div>
               <Button variant="outline" size="sm" aria-label={`Sign out ${t.name}`} onClick={() => setDrop(t)}>
@@ -123,7 +128,7 @@ export function Devices({ tokens }: { tokens: Tok[] }) {
           action="Sign out"
           danger
           run={async () => {
-            await api(`/cli/tokens/${drop.id}`, "DELETE")
+            await api(`/../cli/tokens/${drop.id}`, "DELETE")
             router.refresh()
           }}
           onClose={() => setDrop(null)}

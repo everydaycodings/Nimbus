@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { done, json, notFound, withMember } from "@/lib/api"
+import { done, json, notFound, withFiles, withMember } from "@/lib/api"
 import { getItem } from "@/lib/files"
 import * as svc from "@/lib/services/files"
 
@@ -17,7 +17,7 @@ export const GET = (_: Request, { params }: Ctx) =>
 
 // Rename.
 export const PATCH = (req: Request, { params }: Ctx) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(req, z.object({ name: z.string() }))
     if (b instanceof Response) return b
     return done(await svc.renameItem(me, (await params).id, b.name))

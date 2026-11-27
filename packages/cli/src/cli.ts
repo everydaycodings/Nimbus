@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process"
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { randomBytes } from "node:crypto"
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { open } from "node:fs/promises"
+import { createHash, randomBytes } from "node:crypto"
 import { homedir, hostname, platform } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
 import { createGzip } from "node:zlib"
 
 type Secret = { key: string; value: string; type: string; comment: string }
@@ -43,6 +45,13 @@ const HELP = `nimbus <command>
   registry build DIR -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile] [--platform linux/arm64]
                          [--build-arg K=V] [--token NMCR...]   build an image on the server and follow the log
                          (token: a registry push token, or NIMBUS_REGISTRY_TOKEN; .dockerignore is honoured)
+Files (sign in with nimbus login; every command works in the Node, Go and bash clients):
+  upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
+                         resumable, parallel (default 4), skips files the server already has (SHA-256), keeps folders;
+                         --photos puts them in Camera/YYYY/MM, --takeout reads Google Takeout .json sidecars
+  download <remote> [local]    resumable; a folder comes down whole
+  ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
+  sync <local dir> <remote dir> [--dry-run]   one-way mirror; remote extras go to the trash, never deleted for good
 Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
 
 // ---- config -----------------------------------------------------------------
@@ -65,7 +74,7 @@ function saveConfig(c: Config) {
 const projectFile = ".nimbus.json"
 
 // ---- args -------------------------------------------------------------------
-const BOOL = new Set(["plain", "once", "help", "password", "auto"])
+const BOOL = new Set(["plain", "once", "help", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run"])
 function parse(argv: string[]) {
   const flags: Record<string, string> = {}
   const pos: string[] = []
@@ -125,6 +134,7 @@ async function call(c: Ctx, method: string, path: string, opts: { body?: unknown
   if (res.status === 423)
     throw new Fail(`Secrets are locked. Unlock them in the web app${j.unlockUrl ? `: ${j.unlockUrl}` : ""}`, 3)
   if (res.status === 401) throw new Fail(`Unauthorized: ${msg.replace(/\.$/, "")}. Run \`nimbus login\`.`, 4)
+  if (res.status === 403 && /didn't grant Secrets/.test(msg)) throw new Fail(msg, 4)
   throw new Fail(`${res.status}: ${msg}`)
 }
 
@@ -178,7 +188,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 async function login(flags: Record<string, string>) {
   const c = ctx(flags)
   const dev = `${hostname()} (${platform()})`
-  const s = (await (await call(c, "POST", "/auth/device/start", { auth: false, body: { deviceName: dev } })).json()) as {
+  const s = (await (await call(c, "POST", "/auth/device/start", { auth: false, body: { deviceName: dev, scope: ["files", "secrets"] } })).json()) as {
     userCode: string; verifyUrl: string; pollToken: string; expiresIn: number; interval?: number
   }
   console.log(`Open ${s.verifyUrl}\nand confirm the code ${s.userCode}`)
@@ -193,9 +203,10 @@ async function login(flags: Record<string, string>) {
     if (res.status === 202) continue
     if (res.status === 403) throw new Fail("Sign-in was denied.")
     if (res.status !== 200) throw new Fail("Sign-in code expired. Try again.")
-    const j = (await res.json()) as { token: string; user?: { email?: string } }
+    const j = (await res.json()) as { token: string; user?: { email?: string }; scopes?: string[] }
     saveConfig({ server: c.server, token: j.token })
     console.log(`Signed in${j.user?.email ? ` as ${j.user.email}` : ""}.`)
+    if (j.scopes?.length) console.log(`Access: ${j.scopes.join(", ")}.`)
     return
   }
   throw new Fail("Sign-in code expired. Try again.")
@@ -668,8 +679,430 @@ async function registryBuild(argv: string[]) {
   throw new Fail("Lost the connection to the server. Check the build in the web app.")
 }
 
+// ---- files: upload, download, ls, mkdir, rm, mv, sync (CONTRACT.md "File commands") -----------
+type Meta = { takenAt?: string; lat?: number; lng?: number; description?: string }
+type Job = { local: string; remote: string; size: number; sha?: string; meta?: Meta; album?: string; token?: string }
+type RNode = { id: string | null; kind: "file" | "folder"; name: string; size: number }
+type TreeEntry = { id: string; path: string; kind: "file" | "folder"; size: number; sha256: string | null }
+
+class HttpFail extends Fail {
+  status: number
+  constructor(msg: string, code: number, status: number) {
+    super(msg, code)
+    this.status = status
+  }
+}
+
+export function cleanRemote(p: string) {
+  const parts = p.split("/").filter((s) => s && s !== ".")
+  if (parts.includes("..")) throw new Fail(`Remote paths can't contain "..": ${p}`, 2)
+  return parts.join("/")
+}
+const rjoin = (...p: string[]) => p.filter(Boolean).join("/")
+
+async function fapi(c: Ctx, method: string, path: string, body?: unknown): Promise<any> {
+  if (!c.token) throw new Fail("Not signed in. Run `nimbus login` or set NIMBUS_TOKEN.", 4)
+  for (let i = 1; ; i++) {
+    let res: Response
+    try {
+      res = await fetch(`${c.server}/api/v1${path}`, {
+        method,
+        headers: { authorization: `Bearer ${c.token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    } catch (e) {
+      if (i < 4) { await sleep(1000 * i); continue }
+      throw new Fail(`Cannot reach ${c.server}: ${(e as Error).message}`)
+    }
+    if (res.ok) return res.json().catch(() => ({}))
+    if ((res.status === 429 || res.status >= 500) && i < 4) { await sleep(res.status === 429 ? 15000 * i : 1000 * i); continue }
+    const j = (await res.json().catch(() => ({}))) as { error?: string | { message?: string }; message?: string }
+    const msg = j.message || (typeof j.error === "object" ? j.error?.message : "") || res.statusText
+    if (res.status === 401) throw new HttpFail(`Unauthorized: ${msg.replace(/\.$/, "")}. Run \`nimbus login\`.`, 4, 401)
+    throw new HttpFail(`${res.status}: ${msg}`, 1, res.status)
+  }
+}
+
+async function resolveRemote(c: Ctx, p: string): Promise<RNode | null> {
+  try {
+    return (await fapi(c, "GET", `/path?p=${encodeURIComponent(p)}`)) as RNode
+  } catch (e) {
+    if (e instanceof HttpFail && e.status === 404) return null
+    throw e
+  }
+}
+async function mustResolve(c: Ctx, p: string) {
+  const n = await resolveRemote(c, p)
+  if (!n) throw new Fail(`Not found: /${p}`)
+  return n
+}
+async function listFolder(c: Ctx, id: string | null) {
+  const out: { name: string; kind: string; size: number; shortcut?: boolean }[] = []
+  let cursor = ""
+  do {
+    const r = await fapi(c, "GET", `${id ? `/folders/${id}` : "/files"}?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`)
+    out.push(...r.items)
+    cursor = r.nextCursor ?? ""
+  } while (cursor)
+  return out.filter((i) => !i.shortcut)
+}
+
+async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
+  let i = 0
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]) }))
+}
+const sha256File = (file: string) =>
+  new Promise<string>((ok, no) => {
+    const h = createHash("sha256")
+    createReadStream(file).on("data", (d) => h.update(d)).on("error", no).on("end", () => ok(h.digest("hex")))
+  })
+
+// ---- pure rules (tested in test/files.test.ts) ----
+const SUPP = "supplemental-metadata"
+// The Takeout sidecar for a media file: `a.jpg.json`, `a.jpg.supplemental-metadata.json` (Takeout cuts
+// that name short on long files), `a-edited.jpg` -> `a.jpg.json`, `a(1).jpg` -> `a.jpg(1).json`.
+export function findSidecar(name: string, has: (n: string) => boolean): string | null {
+  const dot = name.lastIndexOf(".")
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ""
+  const bases = [name]
+  if (stem.endsWith("-edited")) bases.push(stem.slice(0, -7) + ext)
+  const dup = /^(.*)\((\d+)\)$/.exec(stem)
+  if (dup) bases.push(`${dup[1]}${ext}(${dup[2]})`)
+  for (const b of bases) {
+    if (has(`${b}.json`)) return `${b}.json`
+    for (let k = SUPP.length; k > 0; k--) if (has(`${b}.${SUPP.slice(0, k)}.json`)) return `${b}.${SUPP.slice(0, k)}.json`
+  }
+  return null
+}
+export function parseTakeout(text: string): Meta | null {
+  let j: any
+  try { j = JSON.parse(text) } catch { return null }
+  const m: Meta = {}
+  const ts = Number(j?.photoTakenTime?.timestamp)
+  if (ts > 0) m.takenAt = new Date(ts * 1000).toISOString()
+  for (const g of [j?.geoData, j?.geoDataExif]) {
+    const lat = Number(g?.latitude), lng = Number(g?.longitude)
+    if ((lat || lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) { m.lat = lat; m.lng = lng; break }
+  }
+  const d = typeof j?.description === "string" ? j.description.trim() : ""
+  if (d) m.description = d
+  return Object.keys(m).length ? m : null
+}
+const IMG = /\.(jpe?g|heic|heif|png|dng|cr2|cr3|nef|arw|webp|avif|gif|tiff?)$/i
+const stemOf = (n: string) => n.toLowerCase().replace(/\.[^.]*$/, "")
+// A live photo's .MOV/.MP4 or an .xmp sidecar belongs to the photo it names; this returns that photo.
+export function companionOf(name: string, names: string[]): string | null {
+  const lower = name.toLowerCase()
+  if (/\.(mov|mp4)$/.test(lower)) return names.find((n) => IMG.test(n) && stemOf(n) === stemOf(name)) ?? null
+  if (lower.endsWith(".xmp")) {
+    const base = name.slice(0, -4)
+    return names.find((n) => n === base) ?? names.find((n) => IMG.test(n) && stemOf(n) === base.toLowerCase()) ?? null
+  }
+  return null
+}
+export const monthDir = (d: Date) => `Camera/${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}`
+
+// What `sync` does: upload what is new or changed (by SHA-256; by size when the server has no hash),
+// trash remote files and folders that aren't local any more (only the top one of a removed tree).
+export function syncDiff(local: { rel: string; sha: string; size: number }[], remote: TreeEntry[]) {
+  const files = new Set(local.map((l) => l.rel))
+  const dirs = new Set(local.flatMap((l) => l.rel.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))
+  const byPath = new Map(remote.map((r) => [r.path, r]))
+  const upload = local
+    .filter((l) => { const r = byPath.get(l.rel); return !(r && r.kind === "file" && (r.sha256 ? r.sha256 === l.sha : r.size === l.size)) })
+    .map((l) => l.rel)
+  const gone = remote.filter((r) => !(r.kind === "file" ? files : dirs).has(r.path)).map((r) => r.path).sort()
+  const trash = gone.filter((p) => !gone.some((q) => p.startsWith(q + "/")))
+  return { upload, trash: trash.map((p) => byPath.get(p)!) }
+}
+
+// The files to send for `upload`: each argument is a file (kept by name) or a folder (kept with its tree).
+export function collect(args: string[], to: string, o: { photos: boolean; takeout: boolean; albums: boolean }): Job[] {
+  const jobs: Job[] = []
+  const lists = new Map<string, { sorted: string[]; set: Set<string> }>()
+  const names = (d: string) => {
+    if (!lists.has(d)) { const sorted = readdirSync(d).sort(); lists.set(d, { sorted, set: new Set(sorted) }) }
+    return lists.get(d)!
+  }
+  const one = (abs: string, rel: string) => {
+    const name = basename(abs), dir = dirname(abs)
+    if (o.takeout && name.toLowerCase().endsWith(".json")) return
+    const meta = (f: string) => {
+      if (!o.takeout) return undefined
+      const sc = findSidecar(f, (n) => names(dir).set.has(n))
+      return (sc && parseTakeout(readFileSync(join(dir, sc), "utf8"))) || undefined
+    }
+    const own = meta(name)
+    let remote = rjoin(to, rel)
+    if (o.photos) {
+      const master = companionOf(name, names(dir).sorted) ?? name
+      const m = master === name ? own : meta(master)
+      remote = `${monthDir(m?.takenAt ? new Date(m.takenAt) : statSync(join(dir, master)).mtime)}/${name}`
+    }
+    jobs.push({ local: abs, remote, size: statSync(abs).size, meta: own, album: o.albums ? basename(dir) : undefined })
+  }
+  const walk = (abs: string, rel: string) => {
+    for (const n of readdirSync(abs).sort()) {
+      const p = join(abs, n)
+      let st
+      try { st = statSync(p) } catch { continue }
+      if (st.isDirectory()) walk(p, `${rel}/${n}`)
+      else if (st.isFile()) one(p, `${rel}/${n}`)
+    }
+  }
+  for (const a of args) {
+    let st
+    try { st = statSync(a) } catch { throw new Fail(`No such file or folder: ${a}`, 2) }
+    if (st.isDirectory()) walk(resolve(a), basename(resolve(a)))
+    else if (st.isFile()) one(resolve(a), basename(a))
+  }
+  return jobs
+}
+
+// ---- upload engine ----
+const progress = (done: number, total: number, bytes: number) => {
+  if (process.stderr.isTTY) process.stderr.write(`\r${done}/${total} files, ${(bytes / 1048576).toFixed(1)} MB sent   `)
+}
+const PART = 8 * 1024 * 1024
+
+// Hash, skip what the server has (unless `skip` is off), plan once, then send `n` at a time with tus.
+// Prints one line per file; returns the counts.
+async function uploadAll(c: Ctx, all: Job[], o: { n: number; skip: boolean; photos: boolean; conflict: "rename" | "version" }) {
+  const count = { uploaded: 0, skipped: 0, failed: 0 }
+  const fail = (j: Job, msg: string) => { count.failed++; console.log(`failed ${j.remote}: ${msg}`) }
+  await pool(all.filter((j) => !j.sha), o.n, async (j) => { j.sha = await sha256File(j.local) })
+  let jobs = all
+  if (o.skip) {
+    jobs = []
+    for (let i = 0; i < all.length; i += 200) {
+      const chunk = all.slice(i, i + 200)
+      const r = await fapi(c, "POST", "/uploads/exists", { items: chunk.map((j) => ({ sha256: j.sha })) })
+      chunk.forEach((j, k) => {
+        if (r.matches[k]) { count.skipped++; console.log(`skipped ${j.remote} (already uploaded)`) } else jobs.push(j)
+      })
+    }
+  }
+  const todo: Job[] = []
+  for (let i = 0; i < jobs.length; i += 5000) {
+    const chunk = jobs.slice(i, i + 5000)
+    const plan = await fapi(c, "POST", "/uploads/plan", { parentId: null, ...(o.photos ? { purpose: "camera" } : {}), entries: chunk.map((j) => ({ path: j.remote, size: j.size })) })
+    if (plan.error) throw new Fail(plan.error)
+    const bad = new Map<string, string>(plan.rejected.map((r: { path: string; reason: string }) => [r.path, r.reason]))
+    for (const j of chunk) bad.has(j.remote) ? fail(j, bad.get(j.remote)!) : todo.push(Object.assign(j, { token: plan.token }))
+  }
+  if (!todo.length) return count
+  const tus = ((await (await fetch(`${c.server}/api/v1/instance`)).json()) as { tusUrl: string }).tusUrl
+  let sent = 0, done = 0
+  await pool(todo, o.n, async (j) => {
+    try {
+      await sendOne(c, tus, j, o.conflict, (b) => { sent += b; progress(done, todo.length, sent) })
+      count.uploaded++
+      console.log(`uploaded ${j.remote} (${j.size})`)
+    } catch (e) {
+      fail(j, (e as Error).message)
+    }
+    progress(++done, todo.length, sent)
+  })
+  if (process.stderr.isTTY) process.stderr.write("\n")
+  return count
+}
+
+async function sendOne(c: Ctx, tus: string, j: Job, conflict: string, onBytes: (n: number) => void) {
+  const state = join(configDir(), "uploads", createHash("sha256").update(`${c.server}\n${j.remote}\n${j.sha}`).digest("hex"))
+  const tusH = { "tus-resumable": "1.0.0" }
+  let url = existsSync(state) ? readFileSync(state, "utf8").trim() : ""
+  let offset = 0
+  const fh = await open(j.local, "r")
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (url) {
+          const h = await fetch(url, { method: "HEAD", headers: tusH })
+          if (h.ok) offset = Number(h.headers.get("upload-offset") ?? 0)
+          else if (h.status === 404 || h.status === 410) { url = ""; rmSync(state, { force: true }) }
+          else throw new Error(`${h.status}`)
+        }
+        if (!url) {
+          const meta = { filename: basename(j.remote), token: j.token!, path: j.remote, onConflict: conflict }
+          const r = await fetch(tus, {
+            method: "POST",
+            headers: { ...tusH, "upload-length": String(j.size), "upload-metadata": Object.entries(meta).map(([k, v]) => `${k} ${Buffer.from(v).toString("base64")}`).join(",") },
+          })
+          if (r.status !== 201) throw new Error(`The server refused the upload (${r.status}).`)
+          url = new URL(r.headers.get("location")!, tus).href
+          offset = 0
+          mkdirSync(dirname(state), { recursive: true, mode: 0o700 })
+          writeFileSync(state, url + "\n", { mode: 0o600 })
+        }
+        while (offset < j.size) {
+          const buf = Buffer.alloc(Math.min(PART, j.size - offset))
+          await fh.read(buf, 0, buf.length, offset)
+          const r = await fetch(url, { method: "PATCH", headers: { ...tusH, "content-type": "application/offset+octet-stream", "upload-offset": String(offset) }, body: buf })
+          if (r.status !== 204) throw new Error(`${r.status}`)
+          offset += buf.length
+          onBytes(buf.length)
+        }
+        break
+      } catch (e) {
+        if (attempt >= 4) throw e
+        await sleep(1000 * (attempt + 1))
+      }
+    }
+  } finally {
+    await fh.close()
+  }
+  await fapi(c, "POST", "/uploads/finish", { uploadUrl: url, sha256: j.sha, ...(j.meta ? { meta: j.meta } : {}), ...(j.album ? { album: j.album } : {}) })
+  rmSync(state, { force: true })
+}
+
+const summary = (n: { uploaded: number; skipped: number; failed: number }) => {
+  console.log(`${n.uploaded} uploaded, ${n.skipped} skipped, ${n.failed} failed`)
+  if (n.failed) process.exitCode = 1
+}
+const jobsOf = (flags: Record<string, string>) => Math.max(1, Number(flags.jobs) || 4)
+
+async function uploadCmd(flags: Record<string, string>, pos: string[]) {
+  const paths = pos.slice(1)
+  if (!paths.length) throw new Fail("Usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]", 2)
+  if (flags.photos && flags.to) throw new Fail("Use --photos or --to, not both.", 2)
+  const jobs = collect(paths, cleanRemote(flags.to ?? ""), { photos: !!flags.photos, takeout: !!flags.takeout, albums: !!flags["album-per-folder"] })
+  summary(jobs.length ? await uploadAll(ctx(flags), jobs, { n: jobsOf(flags), skip: true, photos: !!flags.photos, conflict: "rename" }) : { uploaded: 0, skipped: 0, failed: 0 })
+}
+
+async function fetchTo(c: Ctx, id: string, dest: string, size: number) {
+  mkdirSync(dirname(resolve(dest)), { recursive: true })
+  if (size === 0) return void writeFileSync(dest, "")
+  const part = `${dest}.nimbus-part`
+  for (let attempt = 0; ; attempt++) {
+    let have = existsSync(part) ? statSync(part).size : 0
+    if (have > size) { rmSync(part); have = 0 }
+    try {
+      if (have < size) {
+        const url = ((await fapi(c, "GET", `/items/${id}/preview`)) as { url: string }).url
+        const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {} })
+        if (res.status !== 200 && res.status !== 206) throw new Fail(`${res.status}: couldn't download ${dest}`)
+        const append = have > 0 && res.status === 206
+        await pipeline(Readable.fromWeb(res.body as never), createWriteStream(part, { flags: append ? "a" : "w" }))
+      }
+      if (statSync(part).size !== size) throw new Error("short download")
+      return renameSync(part, dest)
+    } catch (e) {
+      if (e instanceof Fail || attempt >= 3) throw e
+      await sleep(1000 * (attempt + 1))
+    }
+  }
+}
+
+async function downloadCmd(flags: Record<string, string>, pos: string[]) {
+  if (!pos[1]) throw new Fail("Usage: nimbus download <remote> [local]", 2)
+  const c = ctx(flags)
+  const remote = cleanRemote(pos[1])
+  const node = await mustResolve(c, remote)
+  if (node.kind === "file") {
+    const dest = pos[2] ? (existsSync(pos[2]) && statSync(pos[2]).isDirectory() ? join(pos[2], node.name) : pos[2]) : node.name
+    await fetchTo(c, node.id!, dest, node.size)
+    return console.log(`downloaded ${dest} (${node.size})`)
+  }
+  const base = pos[2] ?? (node.name || "files")
+  const tree = (await fapi(c, "GET", `/tree${node.id ? `?folder=${node.id}` : ""}`)) as { entries: TreeEntry[]; truncated: boolean }
+  if (tree.truncated) throw new Fail("That folder is too big to download in one go. Download parts of it.")
+  mkdirSync(base, { recursive: true })
+  let failed = 0
+  for (const e of tree.entries) {
+    const dest = join(base, ...e.path.split("/"))
+    if (e.kind === "folder") { mkdirSync(dest, { recursive: true }); continue }
+    if (existsSync(dest) && statSync(dest).size === e.size) { console.log(`skipped ${dest}`); continue }
+    try {
+      await fetchTo(c, e.id, dest, e.size)
+      console.log(`downloaded ${dest} (${e.size})`)
+    } catch (err) {
+      failed++
+      console.log(`failed ${dest}: ${(err as Error).message}`)
+    }
+  }
+  if (failed) process.exitCode = 1
+}
+
+async function lsCmd(flags: Record<string, string>, pos: string[]) {
+  const c = ctx(flags)
+  const remote = cleanRemote(pos[1] ?? "")
+  const node = await mustResolve(c, remote)
+  if (node.kind === "file") return console.log(`f\t${node.size}\t${node.name}`)
+  const items = await listFolder(c, node.id)
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  items.sort((a, b) => (a.kind === b.kind ? cmp(a.name, b.name) : a.kind === "folder" ? -1 : 1))
+  for (const i of items) console.log(i.kind === "folder" ? `d\t-\t${i.name}/` : `f\t${i.size}\t${i.name}`)
+}
+
+async function mkdirCmd(flags: Record<string, string>, pos: string[]) {
+  const p = cleanRemote(pos[1] ?? "")
+  if (!p) throw new Fail("Usage: nimbus mkdir <remote>", 2)
+  const r = await fapi(ctx(flags), "POST", "/uploads/folders", { parentId: null, paths: [p] })
+  if (r.error) throw new Fail(r.error)
+  console.log(`created /${p}`)
+}
+
+async function rmCmd(flags: Record<string, string>, pos: string[]) {
+  const p = cleanRemote(pos[1] ?? "")
+  if (!p) throw new Fail("Usage: nimbus rm <remote>   (moves it to the trash)", 2)
+  const c = ctx(flags)
+  await fapi(c, "POST", "/items/trash", { ids: [(await mustResolve(c, p)).id] })
+  console.log(`trashed /${p}`)
+}
+
+async function mvCmd(flags: Record<string, string>, pos: string[]) {
+  const src = cleanRemote(pos[1] ?? ""), dst = cleanRemote(pos[2] ?? "")
+  if (!src || !pos[2]) throw new Fail("Usage: nimbus mv <src> <dst>", 2)
+  const c = ctx(flags)
+  const node = await mustResolve(c, src)
+  const up = (p: string) => p.split("/").slice(0, -1).join("/")
+  const into = await resolveRemote(c, dst)
+  // An existing folder takes the item in; otherwise dst names the new parent folder and name.
+  const target = into?.kind === "folder" ? rjoin(dst, node.name) : dst
+  const parent = into?.kind === "folder" ? into : await mustResolve(c, up(dst))
+  if (parent.kind !== "folder") throw new Fail(`/${up(dst)} is a file.`)
+  const name = target.split("/").at(-1)!
+  if (name !== node.name) await fapi(c, "PATCH", `/items/${node.id}`, { name })
+  if ((await mustResolve(c, up(src))).id !== parent.id) await fapi(c, "POST", "/items/move", { ids: [node.id], parentId: parent.id })
+  console.log(`moved /${src} -> /${target}`)
+}
+
+async function syncCmd(flags: Record<string, string>, pos: string[]) {
+  if (!pos[1] || !pos[2]) throw new Fail("Usage: nimbus sync <local dir> <remote dir> [--dry-run]", 2)
+  const c = ctx(flags)
+  const remote = cleanRemote(pos[2])
+  if (!existsSync(pos[1]) || !statSync(pos[1]).isDirectory()) throw new Fail(`Not a folder: ${pos[1]}`, 2)
+  const jobs = collect([pos[1]], "", { photos: false, takeout: false, albums: false })
+  const root = basename(resolve(pos[1])) + "/"
+  jobs.forEach((j) => { j.remote = j.remote.slice(root.length) })
+  await pool(jobs, jobsOf(flags), async (j) => { j.sha = await sha256File(j.local) })
+  const node = await resolveRemote(c, remote)
+  if (node?.kind === "file") throw new Fail(`/${remote} is a file.`)
+  const tree = node ? ((await fapi(c, "GET", `/tree${node.id ? `?folder=${node.id}` : ""}`)) as { entries: TreeEntry[]; truncated: boolean }) : { entries: [], truncated: false }
+  if (tree.truncated) throw new Fail("That remote folder is too big to compare in one go.")
+  const d = syncDiff(jobs.map((j) => ({ rel: j.remote, sha: j.sha!, size: j.size })), tree.entries)
+  const up = new Set(d.upload)
+  const full = (p: string) => rjoin(remote, p)
+  if (flags["dry-run"]) {
+    d.trash.forEach((t) => console.log(`would trash /${full(t.path)}`))
+    d.upload.forEach((p) => console.log(`would upload /${full(p)}`))
+    return console.log(`dry run: ${d.upload.length} to upload, ${d.trash.length} to trash`)
+  }
+  for (let i = 0; i < d.trash.length; i += 1000) {
+    await fapi(c, "POST", "/items/trash", { ids: d.trash.slice(i, i + 1000).map((t) => t.id) })
+    d.trash.slice(i, i + 1000).forEach((t) => console.log(`trashed /${full(t.path)}`))
+  }
+  const todo = jobs.filter((j) => up.has(j.remote)).map((j) => ({ ...j, remote: full(j.remote) }))
+  const n = todo.length ? await uploadAll(c, todo, { n: jobsOf(flags), skip: false, photos: false, conflict: "version" }) : { uploaded: 0, skipped: 0, failed: 0 }
+  console.log(`${n.uploaded} uploaded, ${d.trash.length} trashed, ${n.failed} failed`)
+  if (n.failed) process.exitCode = 1
+}
+
 async function main() {
-  const { flags, pos, rest } = parse(process.argv.slice(2))
+  // -j N (or -jN) is --jobs N.
+  const argv = process.argv.slice(2).flatMap((a) => (a === "-j" ? ["--jobs"] : /^-j\d+$/.test(a) ? ["--jobs", a.slice(2)] : [a]))
+  const { flags, pos, rest } = parse(argv)
   const cmd = pos[0]
   if (!cmd || flags.help) return console.log(HELP)
   switch (cmd) {
@@ -691,15 +1124,24 @@ async function main() {
     case "registry":
       if (pos[1] !== "build") throw new Fail(`Usage: nimbus registry build DIR -t NAMESPACE/REPO\n${HELP}`, 2)
       return registryBuild(process.argv.slice(2).filter((a, i) => i !== process.argv.slice(2).indexOf("registry") && i !== process.argv.slice(2).indexOf("build")))
+    case "upload": return uploadCmd(flags, pos)
+    case "download": return downloadCmd(flags, pos)
+    case "ls": return lsCmd(flags, pos)
+    case "mkdir": return mkdirCmd(flags, pos)
+    case "rm": return rmCmd(flags, pos)
+    case "mv": return mvCmd(flags, pos)
+    case "sync": return syncCmd(flags, pos)
     case "run": process.exitCode = await run(flags, rest); return
     default: throw new Fail(`Unknown command "${cmd}"\n${HELP}`, 2)
   }
 }
 
-main().catch((e) => {
-  if (e instanceof Fail) {
-    console.error(`nimbus: ${e.message}`)
-    process.exit(e.code)
-  }
-  throw e
-})
+// NIMBUS_CLI_TEST: the tests import the pure helpers without running the CLI.
+if (!process.env.NIMBUS_CLI_TEST)
+  main().catch((e) => {
+    if (e instanceof Fail) {
+      console.error(`nimbus: ${e.message}`)
+      process.exit(e.code)
+    }
+    throw e
+  })

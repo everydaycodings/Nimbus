@@ -4,6 +4,7 @@ import { z } from "zod"
 import { overLimit } from "@/lib/cache"
 import { TYPE_KEYS, UUID, typeKeyOf } from "@/lib/file-rules"
 import { listTags, type Item } from "@/lib/files"
+import { cliFilesUser } from "@/lib/secrets/tokens"
 import { gateOf, getSession, type Me } from "@/lib/session"
 import { NOT_ALLOWED } from "@/lib/tree-ops"
 import { ipFrom } from "@/lib/client-ip"
@@ -35,6 +36,18 @@ export async function withMember(fn: (me: Me) => Promise<Response>) {
     return fail(403, "gated", "Finish setting up your account first.")
   if (await overLimit(`rl:u:${me.id}`, USER_LIMIT, 60)) return rateLimited()
   return fn(me)
+}
+
+// withMember for the file routes the CLI uses: also takes a `nmu_` bearer holding the
+// `files` scope (lib/secrets/tokens.ts). Only routes that call this accept it.
+export async function withFiles(req: Request, fn: (me: Me) => Promise<Response>) {
+  if (!/^Bearer\s+nmu_/i.test(req.headers.get("authorization") ?? "")) return withMember(fn)
+  const me = await cliFilesUser(req).catch(() => "limit" as const)
+  if (me === "limit") return rateLimited()
+  if (!me) return fail(401, "signed-out", "That CLI sign-in is invalid, revoked or lacks file access. Run nimbus login again.")
+  const m = me as unknown as Me
+  if (await gateOf(m)) return fail(403, "gated", "Finish setting up your account first.")
+  return fn(m)
 }
 
 const rateLimited = () =>

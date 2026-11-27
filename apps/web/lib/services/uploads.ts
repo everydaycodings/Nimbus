@@ -4,6 +4,7 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 
 import { db } from "@/lib/db"
 import { fileVersions, nodes } from "@/lib/db/schema"
+import { addToNamedAlbum } from "@/lib/services/albums"
 import { accessOne, atLeast, folderOwner, viewable } from "@/lib/access"
 import { recordOne } from "@/lib/activity"
 import { getPath, markOpened, openableFile, UUID } from "@/lib/files"
@@ -27,6 +28,8 @@ import {
   zipTree,
 } from "@/lib/uploads"
 import type { Me } from "@/lib/session"
+
+export type FinishMeta = { takenAt?: string; lat?: number; lng?: number; description?: string }
 
 // Contract for Phase 5 uploads. The backend fills these in; the UI calls them.
 
@@ -259,7 +262,9 @@ export async function createFolders(
 export async function finishUpload(
   me: Me,
   uploadUrl: string,
-  sha256?: string | null
+  sha256?: string | null,
+  // The CLI's extras: what a Google Takeout sidecar says, and an album to put the photo in.
+  extra?: { meta?: FinishMeta; album?: string }
 ): Promise<{
   error?: string
   nodeId?: string
@@ -278,6 +283,20 @@ export async function finishUpload(
   const done = await finishTusUpload(id, { user: me.id })
   if (done.nodeId && !done.vault && !done.transfer) {
     await markOpened(me.id, done.nodeId)
+    const { meta, album } = extra ?? {}
+    // takenAt wins over EXIF (derive only fills an empty one). gps_checked stays false so the
+    // worker still reads pixel size and smart groups.
+    // ponytail: if the worker runs after this it rewrites lat/lng from EXIF (null when none), so a
+    // sidecar-only position can be lost; P2's source ranking fixes that (derive.ts is not touched here).
+    if (done.versionId && meta && (meta.takenAt || meta.lat != null))
+      await db
+        .update(fileVersions)
+        .set({
+          ...(meta.takenAt ? { takenAt: new Date(meta.takenAt) } : {}),
+          ...(meta.lat != null && meta.lng != null ? { lat: meta.lat, lng: meta.lng } : {}),
+        })
+        .where(and(eq(fileVersions.id, done.versionId), eq(fileVersions.uploadedBy, me.id)))
+    if (album) await addToNamedAlbum(me, album, done.nodeId).catch(() => {})
     if (
       done.versionId &&
       typeof sha256 === "string" &&

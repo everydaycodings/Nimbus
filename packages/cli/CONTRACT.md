@@ -10,14 +10,15 @@ All bodies are JSON (UTF-8). Projects and environments are addressed by `slug`. 
 Tokens are stored hashed server-side.
 
 ### Device login
-`POST /auth/device/start`  body `{ "deviceName": "laptop (linux)" }`
+`POST /auth/device/start`  body `{ "deviceName": "laptop (linux)", "scope": ["files", "secrets"] }`
+`scope` is what the sign-in asks for: `secrets`, `files` or both (default `["secrets"]`). The server grants what was asked and is available: `secrets` only while Secrets is on with a root key, `files` whenever the CLI is on (so the file commands work with Secrets off). Nothing left: `403`. The approval page (`verifyUrl`, `/cli?code=…`, needs only a signed-in member, not an unlocked Secrets) lists it; the token keeps exactly what was granted. `nimbus login` asks for both and prints `Access: files, secrets.`. A token without `secrets` gets `403` "This server didn't grant Secrets access to this sign-in. Run `nimbus login` again after an admin turns Secrets on." from every Secrets endpoint (exit 4); `whoami` and `logout` work for any token.
 -> `200 { "userCode": "ABCD-1234", "verifyUrl": "https://host/secrets/cli?code=ABCD-1234", "pollToken": "<opaque>", "expiresIn": 120, "interval": 2 }`
 
 The user opens `verifyUrl` in a signed-in browser and approves (same approval screen pattern as `lib/device-link.ts`: one-time, ~2 min, only hashes stored).
 
 `POST /auth/device/poll`  body `{ "pollToken": "<opaque>" }`
 - `202 { "status": "pending" }`
-- `200 { "token": "nmu_...", "user": { "email": "a@b.c", "name": "A" } }` (once; later polls give 410)
+- `200 { "token": "nmu_...", "user": { "email": "a@b.c", "name": "A" }, "scopes": ["secrets", "files"] }` (once; later polls give 410)
 - `403 { "error": { "code": "denied", ... } }` user rejected
 - `410 { "error": { "code": "expired", ... } }` expired or already collected
 
@@ -125,6 +126,30 @@ Builds an image on the server (BuildKit) from a local folder and follows the log
 `nimbus registry build DIR -t NAMESPACE/REPO[:TAG] [-t …] [-f Dockerfile] [--platform linux/amd64[,linux/arm64]] [--build-arg K=V]` (all repeatable except `-f`). Every `-t` names the same repository; a missing tag is `latest`. The folder is packed as a tar.gz honouring `.dockerignore` (patterns relative to DIR; `*`, `?`, `**`, `!` re-includes; the last match wins; `Dockerfile` and `.dockerignore` are always sent), streamed, 2 GB at most. Exit 0 when the build succeeded, 1 when it failed, was cancelled or stopped (the reason is printed), 2 usage, 4 no token or unauthorized.
 - `POST /api/v1/registry/builds?repo=ns/name&tag=1.0&tag=latest&platform=linux/arm64&arg=K%3DV&file=Dockerfile`, `Authorization: Bearer NMCR…`, body: the tar.gz (`application/gzip`, chunked) -> `200 {"id": "<uuid>"}`. The repository is created on the first build when the namespace is the caller's. `400` bad tags, platform or arguments, builds off on this server, or a folder over 2 GB (the message says which), `401` bad token, `403` the token can't push to that repository, `503` the registry isn't turned on.
 - `GET /api/v1/registry/builds/{id}/events[?from=N]`, same bearer -> Server-Sent Events. `event: line` `{"seq": 12, "text": "#5 …"}` (`id:` is the seq; a reconnect with `Last-Event-ID` or `?from=` continues after it), `event: status` `{"status": "queued|waiting|running|success|failed|cancelled|stopped", "reason": "…"|null}` whenever it changes (`waiting` carries "Waiting: server busy (RAM 92%, limit 80%)"; a build the guard stopped carries "Stopped to protect the server: …"), and `event: end` `{}` after the final status. Secret values never appear in the log.
+
+## File commands (`files` scope)
+A CLI token (`nmu_`) that holds the `files` scope may call these `/api/v1` routes (not under `/secrets`); any other route answers `401`. The shapes are the Android app's, documented in `apps/web/app/api/v1/README.md`. They act on the member's own My files. Errors here are `{ "error": "<code>", "message": "..." }`.
+- `GET /instance` (no token) -> `{ "tusUrl": "https://host/files/" }`
+- `GET /path?p=Photos/2024` -> `{ "id": "uuid" | null, "kind": "file" | "folder", "name", "size" }`; an empty path is My files (`id: null`); `404` when nothing is there (names match case-insensitively).
+- `GET /files` (My files) and `GET /folders/{id}` -> `{ "items": [...], "nextCursor": "..." | null }` (`?limit=1000&cursor=`).
+- `GET /tree[?folder={id}]` -> `{ "entries": [{ "id", "path", "kind", "size", "sha256" }], "truncated": false }`, everything below, paths relative.
+- `POST /uploads/folders` `{ "parentId": null, "paths": ["a/b"] }` = mkdir -p. `POST /items/trash` `{ "ids": [...] }`. `PATCH /items/{id}` `{ "name" }`. `POST /items/move` `{ "ids": [...], "parentId": "uuid" | null }`.
+- `GET /items/{id}/preview` -> `{ "url": "<short-lived storage URL>" }`; the URL takes `Range` requests (that is how `download` resumes).
+- Upload: `POST /uploads/exists` `{ "items": [{ "sha256" }] }` -> `{ "matches": [match | null] }` (up to 200 per call); `POST /uploads/plan` `{ "parentId": null, "purpose"?: "camera", "entries": [{ "path", "size" }] }` -> `{ "token", "conflicts", "rejected": [{ "path", "reason" }], "error"? }` (`path` is the full remote path; `purpose: "camera"` makes the top `Camera` folder the system photo folder); then tus at `tusUrl`: `POST` with `Upload-Length` and `Upload-Metadata` (`filename`, `token`, `path`, `onConflict` = `rename` | `version`, base64), `HEAD` for the offset, `PATCH` chunks (`Upload-Offset`, `application/offset+octet-stream`); then `POST /uploads/finish` `{ "uploadUrl", "sha256", "meta"?: { "takenAt": ISO, "lat", "lng", "description" }, "album"?: "name" }`. `meta.takenAt`, `lat` and `lng` are stored on the version (the date wins over EXIF); `album` puts the photo in the member's album of that name, made on first use.
+
+Commands (identical in Node, Go and bash; output goes to stdout, one line per file, so it reads the same on a terminal and in a pipe; progress on a terminal goes to stderr). Remote paths are relative to My files; leading and trailing `/` are ignored; `..` is refused (exit 2).
+- `upload PATH... [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]`: a file keeps its name, a folder keeps its tree (with its own name) under `--to`. Every file is hashed (SHA-256) first and skipped when `exists` says the server already has those bytes (any path). Uploads run `N` at a time (default 4), resumable: the tus URL is kept in `~/.config/nimbus/uploads/` until `finish`, and a rerun continues from the server's offset. Name clashes keep both (`name (1).ext`). Empty folders are not sent. Lines: `uploaded REMOTE (SIZE)`, `skipped REMOTE (already uploaded)`, `failed REMOTE: MESSAGE`, then `N uploaded, N skipped, N failed`; exit 1 if any failed.
+  - `--photos`: files go to `Camera/YYYY/MM/NAME` (the Camera system folder, like phone backup), the month of the date taken (Takeout date, else the file's modified time, local time zone); `--to` is not allowed with it.
+  - `--album-per-folder`: `album` is the name of the file's own folder.
+  - `--takeout`: every `*.json` is skipped. A media file reads `NAME.json`, `NAME.supplemental-metadata.json` (also cut short, `NAME.supplemental-metad.json`), `STEM-edited.EXT` -> `STEM.EXT.json`, `STEM(1).EXT` -> `STEM.EXT(1).json`. From it: `photoTakenTime.timestamp` -> `takenAt`, `geoData` (else `geoDataExif`; 0/0 means none) -> `lat`/`lng`, `description`.
+  - A live photo's `.MOV`/`.MP4` (same stem as an image) and an `.xmp` (`NAME.EXT.xmp` or `NAME.xmp`) are ordinary files in the same folder; with `--photos` they take their photo's month.
+- `download REMOTE [LOCAL]`: a file goes to `LOCAL` (a folder: inside it) or its name; a folder comes down whole into `LOCAL` or its name. Each file is written to `NAME.nimbus-part` and continued with `Range: bytes=N-`, then renamed. Existing files of the same size are skipped. Lines: `downloaded PATH (SIZE)`, `skipped PATH`, `failed PATH: MESSAGE`.
+- `ls [REMOTE]`: `d<TAB>-<TAB>NAME/` for folders first, then `f<TAB>SIZE<TAB>NAME`, each in byte order.
+- `mkdir REMOTE` (also the parents): `created /REMOTE`. `rm REMOTE` moves it to the trash: `trashed /REMOTE`. `mv SRC DST`: into `DST` when that is a folder, else `DST` is the new path (move and rename): `moved /SRC -> /DST`. A missing path exits 1.
+- `sync LOCALDIR REMOTEDIR [--dry-run]`: one-way mirror. A local file is uploaded when the remote has no file at that path or its SHA-256 differs (by size when the server has no hash yet; a changed file becomes a new version); a remote file or folder with no local counterpart is moved to the trash (only the top of a removed tree), never deleted. Trashing happens first. Lines: `trashed /PATH`, `uploaded PATH (SIZE)`, then `N uploaded, N trashed, N failed`. With `--dry-run`: `would trash /PATH`, `would upload /PATH`, `dry run: N to upload, N to trash`. Empty local folders are not created.
+- Exit codes as above: 4 when the token is missing, revoked or has no `files` scope (run `nimbus login` again).
+- The bash script has no live progress and matches a live photo / `.xmp` to its photo by the same-case file name; it needs `curl`, `sha256sum` (or `shasum`), `xargs`, and `jq` or `python3`.
+- `scripts/cli-parity.sh` runs all three against a server and diffs the results; `packages/cli/test/files-e2e.test.ts` does the same against a mock.
 
 ## Downloads
 No token needed; `403` when an admin turned the CLI off, `404` when this server has no such build.

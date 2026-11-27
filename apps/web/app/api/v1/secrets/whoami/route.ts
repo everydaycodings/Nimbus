@@ -22,5 +22,5 @@ export const GET = (req: Request) =>
         },
       })
     },
-    { open: true }
+    { open: true, any: true }
   )

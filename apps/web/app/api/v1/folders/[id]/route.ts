@@ -1,4 +1,4 @@
-import { notFound, listResponse, withMember } from "@/lib/api"
+import { notFound, listResponse, withFiles } from "@/lib/api"
 import { visiblePath } from "@/lib/access"
 import { getFolder, listFolder } from "@/lib/files"
 
@@ -7,7 +7,7 @@ type Ctx = { params: Promise<{ id: string }> }
 // A folder's contents with the breadcrumb (as far as this member may see) and
 // their role in it. In someone else's folder, `role` is editor or viewer.
 export const GET = (req: Request, { params }: Ctx) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const { id } = await params
     const folder = await getFolder(me.id, id)
     if (!folder) return notFound("That folder")

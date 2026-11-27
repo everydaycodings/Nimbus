@@ -7,21 +7,25 @@
 #        nimbus.sh dynamic get NAME [--ttl 1h] [--format env|json|url] [--prefix DB_] | dynamic list | dynamic revoke LEASE_ID
 #        nimbus.sh kms encrypt|decrypt|sign|verify --key K [--in FILE | --text S | stdin] [--context S] [--signature SIG] [--out FILE]
 #        nimbus.sh kms keys
+#        nimbus.sh upload PATH... [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
+#        nimbus.sh download REMOTE [LOCAL] | ls [REMOTE] | mkdir REMOTE | rm REMOTE | mv SRC DST | sync LOCALDIR REMOTEDIR [--dry-run]
 # Env: NIMBUS_TOKEN (or ~/.config/nimbus/config.json from `nimbus login`), NIMBUS_SERVER, NIMBUS_PROJECT, NIMBUS_ENV.
 # ./.nimbus.json (from `nimbus init`) gives project, env, path and server when nothing else does.
 set -euo pipefail
 
 die() { echo "nimbus: $1" >&2; exit "${2:-1}"; }
 cmd=${1:-}
-if [ -n "$cmd" ]; then shift; else die "usage: nimbus.sh run|export|agent|ssh|dynamic|kms [options] (see the top of this file)" 2; fi
+if [ -n "$cmd" ]; then shift; else die "usage: nimbus.sh run|export|agent|ssh|dynamic|kms|upload|download|ls|mkdir|rm|mv|sync [options] (see the top of this file)" 2; fi
 project=${NIMBUS_PROJECT:-}; env=${NIMBUS_ENV:-}; path=; fmt=
 out=; onchange=; interval=30; once=; principal=; ttl=; key=; prefix=DB_; infile=; text=; has_text=; context=; signature=; server_flag=
+to=; jobs=4; photos=; albums=; takeout=; dryrun=
 pos=()
 opt() { # opt NAME VALUE
   case $1 in
     --project) project=$2 ;; --env) env=$2 ;; --path) path=$2 ;; --format) fmt=$2 ;; --server) server_flag=$2 ;;
     --out) out=$2 ;; --on-change) onchange=$2 ;; --interval) interval=$2 ;;
     --principal) principal=$2 ;; --ttl) ttl=$2 ;; --key) key=$2 ;; --prefix) prefix=$2 ;;
+    --to) to=$2 ;; --jobs) jobs=$2 ;;
     --in) infile=$2 ;; --text) text=$2; has_text=1 ;; --context) context=$2 ;; --signature) signature=$2 ;;
     *) die "unknown option $1" 2 ;;
   esac
@@ -30,6 +34,9 @@ while [ $# -gt 0 ]; do
   case $1 in
     --) shift; break ;;
     --once) once=1 ;;
+    --photos) photos=1 ;; --album-per-folder) albums=1 ;; --takeout) takeout=1 ;; --dry-run) dryrun=1 ;;
+    -j) [ $# -ge 2 ] || die "-j needs a value" 2; jobs=$2; shift ;;
+    -j[0-9]*) jobs=${1#-j} ;;
     --*=*) opt "${1%%=*}" "${1#*=}" ;;
     --*) [ $# -ge 2 ] || die "$1 needs a value" 2; opt "$1" "$2"; shift ;;
     *) pos+=("$1") ;;
@@ -124,7 +131,8 @@ if [ -z "$token" ] && [ "${saved%/}" = "$server" ]; then token=$(cfgval cfgtoken
 [ -n "$token" ] || die "no token: set NIMBUS_TOKEN or run 'nimbus login'" 4
 [ -n "$server" ] || die "no server: set NIMBUS_SERVER" 2
 
-body=$(mktemp); hdrs=$(mktemp); reqf=$(mktemp); trap 'rm -f "$body" "$hdrs" "$reqf"' EXIT
+body=$(mktemp); hdrs=$(mktemp); reqf=$(mktemp); wd=$(mktemp -d); trap 'rm -rf "$body" "$hdrs" "$reqf" "$wd"' EXIT
+case $jobs in '' | *[!0-9]* | 0) jobs=4 ;; esac
 code=
 # get_secrets [ETAG]: GET /secrets into $body (headers in $hdrs); sets $code (000: unreachable).
 get_secrets() {
@@ -139,6 +147,7 @@ fail_on() { # fail_on CODE: exits with the CLI's code for an error answer
     000) die "cannot reach $server" ;;
     423) die "Secrets are locked. Unlock in the web app: $(json unlock <"$body")" 3 ;;
     401) msg=$(json error <"$body"); die "Unauthorized: ${msg%.}. Run \`nimbus login\`." 4 ;;
+    403) msg=$(json error <"$body"); case $msg in *"didn't grant Secrets"*) die "$msg" 4 ;; esac; die "403: $msg" ;;
     *) die "$1: $(json error <"$body")" ;;
   esac
 }
@@ -278,6 +287,429 @@ kms() {
   esac
 }
 
+# ---- files: upload, download, ls, mkdir, rm, mv, sync (CONTRACT.md "File commands") ----------
+# Same flags and output as the Node and Go clients. Needs curl, sha256sum (or shasum), xargs and jq or python3.
+# Not here: the live progress line (one result line per file is printed instead); a Live/XMP companion
+# is matched on the same-case file name.
+if command -v sha256sum >/dev/null; then SHA=sha256sum; else SHA="shasum -a 256"; fi
+hashline() { $SHA | cut -d' ' -f1; }
+b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+cleanremote() { # cleanremote PATH: slashes trimmed, "." dropped, ".." refused
+  local out= s IFS=/
+  set -f
+  for s in $1; do
+    case $s in "" | .) ;; ..) die "Remote paths can't contain \"..\": $1" 2 ;; *) out=${out:+$out/}$s ;; esac
+  done
+  set +f
+  printf '%s' "$out"
+}
+errmsg() { # the message in the last error answer
+  local m; m=$(jget message <"$body" 2>/dev/null) || true
+  [ -n "$m" ] || m=$(json error <"$body" 2>/dev/null) || true
+  printf '%s' "${m:-HTTP $code}"
+}
+# fapi METHOD PATH [JSON]: a call under /api/v1 into $body (status in $code). 0 on 2xx; else 1 after retrying 429/5xx.
+fapi() {
+  local i=1 args
+  args=(-X "$1" -H "Authorization: Bearer $token" -H "Accept: application/json")
+  if [ $# -ge 3 ]; then printf '%s' "$3" >"$reqf"; args+=(-H "Content-Type: application/json" --data-binary "@$reqf"); fi
+  while :; do
+    code=$(curl -sS -o "$body" -w '%{http_code}' "${args[@]}" "$server/api/v1$2") || code=000
+    case $code in
+      2??) return 0 ;;
+      000 | 429 | 5??) if [ $i -lt 4 ]; then if [ "$code" = 429 ]; then sleep $((15 * i)); else sleep $i; fi; i=$((i + 1)); continue; fi ;;
+    esac
+    return 1
+  done
+}
+fcall() { # fapi, but exits on an error answer
+  fapi "$@" && return 0
+  case $code in
+    000) die "Cannot reach $server" ;;
+    401) die "Unauthorized: $(errmsg | sed 's/\.$//'). Run \`nimbus login\`." 4 ;;
+    *) die "$code: $(errmsg)" ;;
+  esac
+}
+# resolve PATH: sets rid, rkind, rname, rsize; 1 when there is no such item.
+resolve() {
+  fapi GET "/path?p=$(uri "$1")" || { [ "$code" = 404 ] && return 1; fcall GET "/path?p=$(uri "$1")"; }
+  rid=$(jget id <"$body"); rkind=$(jget kind <"$body"); rname=$(jget name <"$body"); rsize=$(jget size <"$body")
+}
+mustresolve() { resolve "$1" || die "Not found: /$1"; }
+tree_tsv() { # FOLDER_ID: id, path, kind, size, sha256 ("-" when none) of everything below
+  fcall GET "/tree${1:+?folder=$1}"
+  [ "$(jget truncated <"$body")" != true ] || die "That folder is too big to handle in one go."
+  jrows entries id path kind size sha256 <"$body" | sed 's/\t\(null\|None\)$/\t-/'
+}
+
+# ---- pure rules ----
+findsidecar() { # DIR NAME: the Takeout sidecar's file name, if any
+  local dir=$1 name=$2 stem=$2 ext= b k pre=supplemental-metadata bases
+  case $name in ?*.*) stem=${name%.*}; ext=.${name##*.} ;; esac
+  bases=("$name")
+  [[ $stem == *-edited ]] && bases+=("${stem%-edited}$ext")
+  [[ $stem =~ ^(.*)\(([0-9]+)\)$ ]] && bases+=("${BASH_REMATCH[1]}$ext(${BASH_REMATCH[2]})")
+  for b in "${bases[@]}"; do
+    [ -f "$dir/$b.json" ] && { printf '%s' "$b.json"; return; }
+    for ((k = ${#pre}; k > 0; k--)); do
+      [ -f "$dir/$b.${pre:0:k}.json" ] && { printf '%s' "$b.${pre:0:k}.json"; return; }
+    done
+  done
+  return 0
+}
+# takeout_meta FILE: "epoch<TAB>{meta json}" (epoch 0 when there is no date), or nothing.
+takeout_meta() {
+  if command -v jq >/dev/null; then
+    jq -r 'def num: (tonumber? // 0);
+      ((.photoTakenTime.timestamp // 0) | num) as $t
+      | ([.geoData, .geoDataExif] | map(select(. != null and ((.latitude | num) != 0 or (.longitude | num) != 0) and ((.latitude | num) | fabs) <= 90 and ((.longitude | num) | fabs) <= 180)) | first) as $g
+      | ((.description // "") | if type == "string" then gsub("^\\s+|\\s+$"; "") else "" end) as $d
+      | ({}
+        | (if $t > 0 then .takenAt = ($t | floor | strftime("%Y-%m-%dT%H:%M:%S.000Z")) else . end)
+        | (if $g then .lat = ($g.latitude | num) | .lng = ($g.longitude | num) else . end)
+        | (if $d != "" then .description = $d else . end)) as $m
+      | if $m == {} then empty else "\(if $t > 0 then $t | floor else 0 end)\t\($m | tojson)" end' "$1" 2>/dev/null || true
+  else
+    python3 -c 'import sys,json,math,datetime
+try: j=json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+if not isinstance(j,dict): sys.exit(0)
+def num(x):
+    try: return float(x)
+    except Exception: return 0.0
+t=num((j.get("photoTakenTime") or {}).get("timestamp"))
+m={}
+if t>0: m["takenAt"]=datetime.datetime.fromtimestamp(math.floor(t),datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+for g in (j.get("geoData"),j.get("geoDataExif")):
+    if isinstance(g,dict):
+        la,lo=num(g.get("latitude")),num(g.get("longitude"))
+        if (la or lo) and abs(la)<=90 and abs(lo)<=180: m["lat"]=la; m["lng"]=lo; break
+d=j.get("description")
+if isinstance(d,str) and d.strip(): m["description"]=d.strip()
+if m: print("%d\t%s"%(math.floor(t) if t>0 else 0,json.dumps(m,separators=(",",":"))))' "$1" 2>/dev/null || true
+  fi
+}
+companion() { # DIR NAME: the photo a live .MOV/.MP4 or an .xmp sidecar belongs to, if any
+  local dir=$1 name=$2 lower base e
+  lower=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+  case $lower in
+    *.mov | *.mp4) base=${name%.*} ;;
+    *.xmp) base=${name%.*}; [ -f "$dir/$base" ] && { printf '%s' "$base"; return; } ;;
+    *) return 0 ;;
+  esac
+  for e in jpg JPG jpeg JPEG heic HEIC heif HEIF png PNG dng DNG cr2 CR2 cr3 CR3 nef NEF arw ARW webp WEBP avif AVIF gif GIF tif TIF tiff TIFF; do
+    [ -f "$dir/$base.$e" ] && { printf '%s' "$base.$e"; return; }
+  done
+  return 0
+}
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+month() { date -d "@$1" +Camera/%Y/%m 2>/dev/null || date -r "$1" +Camera/%Y/%m; }
+
+# collect TO PHOTOS TAKEOUT ALBUMS PATH...: the manifest on stdout, one line per file:
+# local, remote, size, sha ("-" = not yet), album ("-"), meta json ("-"), separated by tabs.
+collect() {
+  local to=$1 photos=$2 takeout=$3 albums=$4 a abs base f; shift 4
+  for a in "$@"; do
+    if [ -d "$a" ]; then
+      abs=$(cd "$a" && pwd); base=${abs##*/}
+      find -L "$abs" -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' f; do collect_one "$f" "$base/${f#"$abs"/}"; done
+    elif [ -f "$a" ]; then
+      abs=$(cd "$(dirname "$a")" && pwd)/${a##*/}
+      collect_one "$abs" "${a##*/}"
+    else die "No such file or folder: $a" 2; fi
+  done
+}
+collect_one() { # FILE REL (uses collect's to, photos, takeout, albums)
+  local f=$1 rel=$2 name=${1##*/} dir=${1%/*} sc own=- ots=0 remote master mts=0 mm e line album=-
+  if [ -n "$takeout" ]; then
+    case $name in *.[jJ][sS][oO][nN]) return 0 ;; esac
+    sc=$(findsidecar "$dir" "$name")
+    if [ -n "$sc" ]; then line=$(takeout_meta "$dir/$sc"); [ -z "$line" ] || { ots=${line%%$'\t'*}; own=${line#*$'\t'}; }; fi
+  fi
+  remote=${to:+$to/}$rel
+  if [ -n "$photos" ]; then
+    master=$(companion "$dir" "$name"); master=${master:-$name}
+    mts=$ots
+    if [ "$master" != "$name" ] && [ -n "$takeout" ]; then
+      sc=$(findsidecar "$dir" "$master"); mts=0
+      [ -z "$sc" ] || { line=$(takeout_meta "$dir/$sc"); [ -z "$line" ] || mts=${line%%$'\t'*}; }
+    fi
+    [ "$mts" -gt 0 ] || mts=$(mtime "$dir/$master")
+    remote=$(month "$mts")/$name
+  fi
+  [ -z "$albums" ] || album=${dir##*/}
+  printf '%s\t%s\t%s\t-\t%s\t%s\n' "$f" "$remote" "$(wc -c <"$f" | tr -d ' ')" "$album" "$own"
+}
+
+# ---- upload engine ----
+jmatches() {
+  if command -v jq >/dev/null; then jq -r '.matches[] | if . == null then 0 else 1 end'
+  else python3 -c 'import sys,json
+for m in json.load(sys.stdin)["matches"]: print(0 if m is None else 1)'; fi
+}
+plan_body() { # PHOTOS(1|0); stdin: remote<TAB>size lines
+  if command -v jq >/dev/null; then
+    jq -Rn --argjson photos "$1" '{parentId: null, entries: [inputs | split("\t") | {path: .[0], size: (.[1] | tonumber)}]} + (if $photos == 1 then {purpose: "camera"} else {} end)'
+  else python3 -c 'import sys,json
+o={"parentId":None,"entries":[{"path":p,"size":int(s)} for p,s in (l.rstrip("\n").split("\t") for l in sys.stdin)]}
+if sys.argv[1]=="1": o["purpose"]="camera"
+print(json.dumps(o))' "$1"; fi
+}
+hash_manifest() { # IN OUT: fills the sha column (4) where it is "-"
+  awk -F'\t' '$4 == "-" { print $1 }' "$1" | tr '\n' '\0' | xargs -0 -n 32 -P "$jobs" $SHA 2>/dev/null >"$wd/sums" || true
+  awk -F'\t' -v OFS='\t' -v sums="$wd/sums" 'BEGIN { while ((getline l < sums) > 0) h[substr(l, 67)] = substr(l, 1, 64) }
+    $4 == "-" && ($1 in h) { $4 = h[$1] } { print }' "$1" >"$2"
+}
+# upload_all MANIFEST SKIP(1|0) PHOTOS(1|"") CONFLICT: prints a line per file; counts end up in nup, nskip, nfail.
+upload_all() {
+  local mf=$1 skip=$2 photos=$3 conflict=$4 c tk tus pf=0
+  [ -z "$photos" ] || pf=1
+  : >"$wd/out"; : >"$wd/keep"; : >"$wd/todo"
+  hash_manifest "$mf" "$wd/h"
+  awk -F'\t' '$4 == "-" { print "failed " $2 ": couldn'"'"'t read the file" }' "$wd/h" | tee -a "$wd/out"
+  awk -F'\t' '$4 != "-"' "$wd/h" >"$wd/hh"
+  if [ "$skip" = 1 ]; then
+    rm -f "$wd"/e.*; split -l 200 "$wd/hh" "$wd/e."
+    for c in "$wd"/e.*; do
+      [ -e "$c" ] || continue
+      fcall POST /uploads/exists "$(printf '{"items":[%s]}' "$(awk -F'\t' '{ printf "%s{\"sha256\":\"%s\"}", (NR > 1 ? "," : ""), $4 }' "$c")")"
+      paste -d'\t' <(jmatches <"$body") "$c" | awk -F'\t' -v OFS='\t' -v keep="$wd/keep" '
+        $1 == 1 { print "skipped " $3 " (already uploaded)"; next }
+        { $1 = ""; sub(/^\t/, ""); print >> keep }' | tee -a "$wd/out"
+    done
+  else cp "$wd/hh" "$wd/keep"; fi
+  rm -f "$wd"/p.*; split -l 5000 "$wd/keep" "$wd/p."
+  for c in "$wd"/p.*; do
+    [ -e "$c" ] || continue
+    fcall POST /uploads/plan "$(awk -F'\t' '{ print $2 "\t" $3 }' "$c" | plan_body "$pf")"
+    [ -z "$(jget error <"$body")" ] || die "$(jget error <"$body")"
+    tk=$(jget token <"$body")
+    jrows rejected path reason <"$body" >"$wd/rej"
+    awk -F'\t' -v tk="$tk" -v rej="$wd/rej" -v todo="$wd/todo" 'BEGIN { while ((getline l < rej) > 0) { split(l, a, "\t"); r[a[1]] = a[2] } }
+      $2 in r { print "failed " $2 ": " r[$2]; next }
+      { print $0 "\t" tk >> todo }' "$c" | tee -a "$wd/out"
+  done
+  if [ -s "$wd/todo" ]; then
+    tus=$(curl -sS "$server/api/v1/instance" | jget tusUrl)
+    [ -n "$tus" ] || die "Cannot reach $server"
+    export NIMBUS_TUS=$tus NIMBUS_CONFLICT=$conflict NIMBUS_TOKEN=$token NIMBUS_SERVER=$server
+    tr '\n' '\0' <"$wd/todo" | xargs -0 -n 1 -P "$jobs" bash "$0" __send | tee -a "$wd/out"
+  fi
+  nup=$(grep -c '^uploaded ' "$wd/out" || true); nskip=$(grep -c '^skipped ' "$wd/out" || true); nfail=$(grep -c '^failed ' "$wd/out" || true)
+}
+# __send LINE (a manifest line with the plan token): one file with tus; runs as an xargs child.
+tusH=(-H 'Tus-Resumable: 1.0.0')
+tus_try() { # fills url and off; the reason is left in terr
+  local h c md loc len
+  if [ -n "$url" ]; then
+    h=$(mktemp); c=$(curl -sS -I -o /dev/null -D "$h" -w '%{http_code}' "${tusH[@]}" "$url") || c=000
+    case $c in
+      2??) off=$(tr -d '\r' <"$h" | awk 'tolower($1) == "upload-offset:" { print $2 }'); rm -f "$h" ;;
+      404 | 410) rm -f "$h" "$state"; url= ;;
+      *) rm -f "$h"; terr=$c; return 1 ;;
+    esac
+  fi
+  if [ -z "$url" ]; then
+    md="filename $(b64 "${remote##*/}"),token $(b64 "$tk"),path $(b64 "$remote"),onConflict $(b64 "$NIMBUS_CONFLICT")"
+    h=$(mktemp); c=$(curl -sS -X POST -o /dev/null -D "$h" -w '%{http_code}' "${tusH[@]}" -H "Upload-Length: $size" -H "Upload-Metadata: $md" "$NIMBUS_TUS") || c=000
+    if [ "$c" != 201 ]; then rm -f "$h"; terr="The server refused the upload ($c)."; return 1; fi
+    loc=$(tr -d '\r' <"$h" | awk 'tolower($1) == "location:" { print $2 }'); rm -f "$h"
+    case $loc in
+      http*) url=$loc ;;
+      /*) url=$(printf '%s' "$NIMBUS_TUS" | sed -E 's#^(https?://[^/]+).*#\1#')$loc ;;
+      *) url=${NIMBUS_TUS%/}/$loc ;;
+    esac
+    off=0; mkdir -p "${state%/*}"; printf '%s\n' "$url" >"$state"
+  fi
+  while [ "$off" -lt "$size" ]; do
+    len=$((size - off)); [ "$len" -le 8388608 ] || len=8388608
+    # tail | head can end in SIGPIPE; only curl's own status counts.
+    c=$(set +o pipefail; tail -c +$((off + 1)) "$local_file" | head -c "$len" | curl -sS -X PATCH -o /dev/null -w '%{http_code}' "${tusH[@]}" -H 'Content-Type: application/offset+octet-stream' -H "Upload-Offset: $off" -H 'Expect:' --data-binary @- "$url") || c=000
+    [ "$c" = 204 ] || { terr=$c; return 1; }
+    off=$((off + len))
+  done
+}
+send_one() {
+  local local_file remote size sha album meta tk url= off=0 state terr i fb
+  local args
+  IFS=$'\t' read -r local_file remote size sha album meta tk <<<"$1"
+  state=${cfg%/*}/uploads/$(printf '%s\n%s\n%s' "$server" "$remote" "$sha" | hashline)
+  [ ! -f "$state" ] || url=$(cat "$state")
+  for i in 1 2 3 4 5; do
+    tus_try && break
+    if [ "$i" = 5 ]; then printf 'failed %s: %s\n' "$remote" "$terr"; return 0; fi
+    sleep "$i"
+  done
+  args=("s:uploadUrl=$url" "s:sha256=$sha")
+  [ "$album" = - ] || args+=("s:album=$album")
+  fb=$(jbody "${args[@]}")
+  [ "$meta" = - ] || fb="${fb%\}},\"meta\":$meta}"
+  if fapi POST /uploads/finish "$fb"; then rm -f "$state"; printf 'uploaded %s (%s)\n' "$remote" "$size"
+  else printf 'failed %s: %s\n' "$remote" "$(errmsg)"; fi
+}
+summary() {
+  printf '%s uploaded, %s skipped, %s failed\n' "$nup" "$nskip" "$nfail"
+  [ "$nfail" = 0 ] || exit 1
+}
+
+files_upload() {
+  [ ${#pos[@]} -gt 0 ] || die "Usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]" 2
+  [ -z "$photos" ] || [ -z "$to" ] || die "Use --photos or --to, not both." 2
+  collect "$(cleanremote "$to")" "$photos" "$takeout" "$albums" "${pos[@]}" >"$wd/manifest"
+  nup=0; nskip=0; nfail=0
+  [ ! -s "$wd/manifest" ] || upload_all "$wd/manifest" 1 "$photos" rename
+  summary
+}
+
+fetch_to() { # ID DEST SIZE: resumable with Range
+  local id=$1 dest=$2 size=$3 part=$2.nimbus-part have u i rc
+  mkdir -p "$(dirname "$dest")"
+  if [ "$size" = 0 ]; then : >"$dest"; return 0; fi
+  for i in 1 2 3 4; do
+    have=0; [ ! -f "$part" ] || have=$(wc -c <"$part" | tr -d ' ')
+    if [ "$have" -gt "$size" ]; then rm -f "$part"; have=0; fi
+    if [ "$have" -lt "$size" ]; then
+      fcall GET "/items/$id/preview"; u=$(jget url <"$body")
+      rc=0; curl -fsSL ${have:+-C -} -o "$part" "$u" 2>/dev/null || rc=$?
+      # The server ignored the range: start over.
+      if [ "$rc" = 33 ]; then rm -f "$part"; curl -fsSL -o "$part" "$u" 2>/dev/null || rc=$?; fi
+    fi
+    if [ -f "$part" ] && [ "$(wc -c <"$part" | tr -d ' ')" = "$size" ]; then mv -f "$part" "$dest"; return 0; fi
+    sleep "$i"
+  done
+  return 1
+}
+files_download() {
+  [ -n "${pos[0]:-}" ] || die "Usage: nimbus download <remote> [local]" 2
+  local remote dest base id path kind size sha n failed=0
+  remote=$(cleanremote "${pos[0]}"); mustresolve "$remote"
+  if [ "$rkind" = file ]; then
+    dest=$rname
+    if [ -n "${pos[1]:-}" ]; then dest=${pos[1]}; [ ! -d "$dest" ] || dest=$dest/$rname; fi
+    fetch_to "$rid" "$dest" "$rsize" || die "couldn't download $dest"
+    echo "downloaded $dest ($rsize)"; return
+  fi
+  base=${pos[1]:-${rname:-files}}
+  mkdir -p "$base"
+  tree_tsv "$rid" >"$wd/tree"
+  while IFS=$'\t' read -r id path kind size sha; do
+    dest=$base/$path
+    if [ "$kind" = folder ]; then mkdir -p "$dest"; continue; fi
+    if [ -f "$dest" ] && [ "$(wc -c <"$dest" | tr -d ' ')" = "$size" ]; then echo "skipped $dest"; continue; fi
+    if fetch_to "$id" "$dest" "$size"; then echo "downloaded $dest ($size)"; else failed=$((failed + 1)); echo "failed $dest: couldn't download"; fi
+  done <"$wd/tree"
+  [ "$failed" = 0 ] || exit 1
+}
+
+files_ls() {
+  local remote cursor= base=/files
+  remote=$(cleanremote "${pos[0]:-}"); mustresolve "$remote"
+  if [ "$rkind" = file ]; then printf 'f\t%s\t%s\n' "$rsize" "$rname"; return; fi
+  [ -z "$rid" ] || base=/folders/$rid
+  : >"$wd/ls"
+  while :; do
+    fcall GET "$base?limit=1000${cursor:+&cursor=$(uri "$cursor")}"
+    jrows items kind name size shortcut <"$body" >>"$wd/ls"
+    cursor=$(jget nextCursor <"$body"); [ -n "$cursor" ] || break
+  done
+  LC_ALL=C sort -s -t$'\t' -k1,1r -k2,2 "$wd/ls" | while IFS=$'\t' read -r kind name size shortcut; do
+    case $shortcut in true | True) continue ;; esac
+    if [ "$kind" = folder ]; then printf 'd\t-\t%s/\n' "$name"; else printf 'f\t%s\t%s\n' "$size" "$name"; fi
+  done
+}
+
+files_mkdir() {
+  local p; p=$(cleanremote "${pos[0]:-}")
+  [ -n "$p" ] || die "Usage: nimbus mkdir <remote>" 2
+  fcall POST /uploads/folders "$(printf '{"parentId":null,"paths":[%s]}' "$(jbody "s:p=$p" | sed 's/^{"p": *//; s/}$//')")"
+  [ -z "$(jget error <"$body")" ] || die "$(jget error <"$body")"
+  echo "created /$p"
+}
+
+files_rm() {
+  local p; p=$(cleanremote "${pos[0]:-}")
+  [ -n "$p" ] || die "Usage: nimbus rm <remote>   (moves it to the trash)" 2
+  mustresolve "$p"
+  fcall POST /items/trash "{\"ids\":[\"$rid\"]}"
+  echo "trashed /$p"
+}
+
+files_mv() {
+  [ -n "${pos[0]:-}" ] && [ ${#pos[@]} -ge 2 ] || die "Usage: nimbus mv <src> <dst>" 2
+  local src dst nid nname target pid pkind from pj=null
+  src=$(cleanremote "${pos[0]}"); dst=$(cleanremote "${pos[1]}")
+  [ -n "$src" ] || die "Usage: nimbus mv <src> <dst>" 2
+  mustresolve "$src"; nid=$rid; nname=$rname
+  up() { case $1 in */*) printf '%s' "${1%/*}" ;; esac; }
+  # An existing folder takes the item in; otherwise dst names the new parent folder and name.
+  if resolve "$dst" && [ "$rkind" = folder ]; then target=$dst/$nname; pid=$rid; pkind=folder
+  else target=$dst; mustresolve "$(up "$dst")"; pid=$rid; pkind=$rkind; fi
+  [ "$pkind" = folder ] || die "/$(up "$dst") is a file."
+  if [ "${target##*/}" != "$nname" ]; then fcall PATCH "/items/$nid" "$(jbody "s:name=${target##*/}")"; fi
+  mustresolve "$(up "$src")"; from=$rid
+  if [ "$from" != "$pid" ]; then
+    [ -z "$pid" ] || pj=\"$pid\"
+    fcall POST /items/move "{\"ids\":[\"$nid\"],\"parentId\":$pj}"
+  fi
+  echo "moved /$src -> /$target"
+}
+
+files_sync() {
+  [ -n "${pos[0]:-}" ] && [ ${#pos[@]} -ge 2 ] || die "Usage: nimbus sync <local dir> <remote dir> [--dry-run]" 2
+  [ -d "${pos[0]}" ] || die "Not a folder: ${pos[0]}" 2
+  local remote root abs c ids full
+  remote=$(cleanremote "${pos[1]}")
+  abs=$(cd "${pos[0]}" && pwd); root=${abs##*/}/
+  collect "" "" "" "" "${pos[0]}" | awk -F'\t' -v OFS='\t' -v root="$root" '{ $2 = substr($2, length(root) + 1); print }' >"$wd/manifest"
+  hash_manifest "$wd/manifest" "$wd/h"
+  awk -F'\t' '$4 == "-" { bad = 1 } END { exit bad }' "$wd/h" || die "Couldn't read some local files."
+  : >"$wd/R"
+  if resolve "$remote"; then
+    [ "$rkind" = folder ] || die "/$remote is a file."
+    tree_tsv "$rid" >"$wd/R"
+  fi
+  awk -F'\t' -v OFS='\t' '{ print $2, $4, $3 }' "$wd/h" >"$wd/L"
+  # U<TAB>rel: upload; T<TAB>id<TAB>path: trash (only the top of a removed tree).
+  awk -F'\t' -v L="$wd/L" -v R="$wd/R" '
+    BEGIN {
+      while ((getline l < L) > 0) { split(l, a, "\t"); n++; ord[n] = a[1]; ls[a[1]] = a[2]; lz[a[1]] = a[3]; files[a[1]] = 1
+        m = split(a[1], pp, "/"); acc = ""; for (i = 1; i < m; i++) { acc = (i > 1 ? acc "/" : "") pp[i]; dirs[acc] = 1 } }
+      while ((getline l < R) > 0) { split(l, a, "\t"); rid[a[2]] = a[1]; rk[a[2]] = a[3]; rz[a[2]] = a[4]; rs[a[2]] = a[5]; paths[++k] = a[2] }
+      for (i = 1; i <= n; i++) { r = ord[i]
+        same = (r in rk) && rk[r] == "file" && ((rs[r] != "-" && rs[r] == ls[r]) || (rs[r] == "-" && rz[r] + 0 == lz[r] + 0))
+        if (!same) print "U\t" r }
+      for (i = 1; i <= k; i++) { p = paths[i]
+        if ((rk[p] == "file" && !(p in files)) || (rk[p] != "file" && !(p in dirs))) gone[p] = 1 }
+      for (p in gone) { top = 1; m = split(p, q, "/"); acc = ""
+        for (i = 1; i < m; i++) { acc = (i > 1 ? acc "/" : "") q[i]; if (acc in gone) top = 0 }
+        if (top) print "T\t" rid[p] "\t" p }
+    }' >"$wd/diff"
+  full() { printf '%s' "${remote:+$remote/}$1"; }
+  if [ -n "$dryrun" ]; then
+    LC_ALL=C sort "$wd/diff" | awk -F'\t' '$1 == "T" { print "T\t" $3 }' | while IFS=$'\t' read -r _ p; do echo "would trash /$(full "$p")"; done
+    awk -F'\t' '$1 == "U" { print $2 }' "$wd/diff" | while IFS= read -r p; do echo "would upload /$(full "$p")"; done
+    echo "dry run: $(grep -c '^U' "$wd/diff" || true) to upload, $(grep -c '^T' "$wd/diff" || true) to trash"
+    return
+  fi
+  local ntrash=0
+  LC_ALL=C sort -t$'\t' -k3,3 "$wd/diff" | awk -F'\t' '$1 == "T"' >"$wd/trash"
+  rm -f "$wd"/t.*; split -l 1000 "$wd/trash" "$wd/t."
+  for c in "$wd"/t.*; do
+    [ -e "$c" ] || continue
+    ids=$(awk -F'\t' '{ printf "%s\"%s\"", (NR > 1 ? "," : ""), $2 }' "$c")
+    fcall POST /items/trash "{\"ids\":[$ids]}"
+    awk -F'\t' '{ print $3 }' "$c" | while IFS= read -r p; do echo "trashed /$(full "$p")"; done
+  done
+  ntrash=$(wc -l <"$wd/trash" | tr -d ' ')
+  # The files to send, with their full remote path.
+  awk -F'\t' -v OFS='\t' -v remote="$remote" -v diff="$wd/diff" 'BEGIN { while ((getline l < diff) > 0) { split(l, a, "\t"); if (a[1] == "U") up[a[2]] = 1 } }
+    $2 in up { $2 = (remote != "" ? remote "/" : "") $2; print }' "$wd/h" >"$wd/todo2"
+  nup=0; nskip=0; nfail=0
+  [ ! -s "$wd/todo2" ] || upload_all "$wd/todo2" 0 "" version
+  echo "$nup uploaded, $ntrash trashed, $nfail failed"
+  [ "$nfail" = 0 ] || exit 1
+}
+
 case $cmd in
   export)
     get_secrets
@@ -295,5 +727,13 @@ case $cmd in
   ssh) ssh_cert ;;
   dynamic) dynamic ;;
   kms) kms ;;
-  *) die "unknown command $cmd (run, export, agent, ssh, dynamic, kms)" 2 ;;
+  upload) files_upload ;;
+  download) files_download ;;
+  ls) files_ls ;;
+  mkdir) files_mkdir ;;
+  rm) files_rm ;;
+  mv) files_mv ;;
+  sync) files_sync ;;
+  __send) send_one "${pos[0]}" ;;
+  *) die "unknown command $cmd (run, export, agent, ssh, dynamic, kms, upload, download, ls, mkdir, rm, mv, sync)" 2 ;;
 esac

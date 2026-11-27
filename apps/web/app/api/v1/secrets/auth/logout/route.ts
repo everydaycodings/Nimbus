@@ -8,5 +8,5 @@ export const POST = (req: Request) =>
       await revokeBearer(p)
       return new Response(null, { status: 204 })
     },
-    { open: true }
+    { open: true, any: true }
   )

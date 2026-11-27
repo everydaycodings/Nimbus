@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { json, uuid, withMember } from "@/lib/api"
+import { json, uuid, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/uploads"
 
 const Body = z.object({
@@ -21,7 +21,7 @@ const Body = z.object({
 // `error` string (not enough space, folder gone, too many items): that is a
 // 200 with `error`, because the plan itself is the result. See the README.
 export const POST = (req: Request) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(req, Body)
     if (b instanceof Response) return b
     return Response.json(await svc.planUpload(me, b.parentId, b.entries, b.purpose))

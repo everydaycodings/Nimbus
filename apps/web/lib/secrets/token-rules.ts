@@ -52,3 +52,9 @@ export function ipAllowed(list: string[] | null, ip: string | null) {
 // appends it to X-Forwarded-For, so the first XFF entry is whatever the caller sent and
 // can't gate an IP allowlist; the last one is the proxy's.
 export const clientIp = (req: Request) => ipFrom(req.headers)
+
+// What a CLI sign-in may do. `asked` is what `nimbus login` sent (nothing: just secrets, as before);
+// `avail` is what this server can give now: secrets needs Secrets on and a root key, files needs only the CLI on.
+export const CLI_SCOPES = ["secrets", "files"] as const
+export const grantScopes = (asked: string[], avail: { secrets: boolean; files: boolean }) =>
+  CLI_SCOPES.filter((s) => (asked.length ? asked : ["secrets"]).includes(s) && avail[s])

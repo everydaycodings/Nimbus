@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { clientIp, hashToken, ipAllowed, newToken, normPath, pathInScope, validIpEntry } from "./token-rules.ts"
+import { clientIp, grantScopes, hashToken, ipAllowed, newToken, normPath, pathInScope, validIpEntry } from "./token-rules.ts"
 
 test("tokens are prefixed, unique and hash stably", () => {
   const a = newToken("nms_")
@@ -41,4 +41,13 @@ test("client IP is the proxy's, not a forwarded-for the caller wrote", () => {
   assert.equal(clientIp(req({ "x-forwarded-for": "203.0.113.5" })), "203.0.113.5")
   assert.equal(clientIp(req({})), null)
   assert.ok(!ipAllowed(["10.9.8.7"], clientIp(req({ "x-forwarded-for": "10.9.8.7, 203.0.113.5" }))))
+})
+
+test("CLI scopes are what was asked and what the server can give", () => {
+  const both = { secrets: true, files: true }
+  assert.deepEqual(grantScopes(["files", "secrets"], both), ["secrets", "files"])
+  assert.deepEqual(grantScopes(["files", "secrets"], { secrets: false, files: true }), ["files"])
+  assert.deepEqual(grantScopes(["secrets"], { secrets: false, files: true }), [])
+  assert.deepEqual(grantScopes([], both), ["secrets"])
+  assert.deepEqual(grantScopes(["files", "bogus"], both), ["files"])
 })
