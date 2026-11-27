@@ -246,6 +246,14 @@ if confirm "Run the browser service for Website archive?" "$default"; then
   BROWSER=y
 fi
 
+bold "Virus scanning (optional)"
+echo "ClamAV checks every uploaded file and quarantines infected ones. It needs about 1.5 GB of RAM"
+echo "and downloads its signatures on first start. You turn scanning on later in Admin → System → Virus scanning."
+PROFILES=$(tr ',' '\n' <<<"$PROFILES" | grep -vx -e clamav -e '' | paste -sd, || true)
+default=n
+[ "$write_env" = n ] && [[ ",$(env_value COMPOSE_PROFILES)," == *",clamav,"* ]] && default=y
+confirm "Run ClamAV for virus scanning?" "$default" && PROFILES="${PROFILES:+$PROFILES,}clamav"
+
 bold "S3-compatible API (optional)"
 echo "Lets aws cli, rclone, restic, Terraform and backup tools use your folders as S3 buckets,"
 echo "on its own subdomain (members make keys and buckets in Nimbus under S3 buckets)."

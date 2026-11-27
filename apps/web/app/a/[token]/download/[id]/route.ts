@@ -17,6 +17,7 @@ export async function GET(
   const link = await openAlbumLink(token)
   if (!link?.allowDownload) return notFound()
   const node = await albumNode(link, id)
+  if (node?.blocked) return new Response(node.blocked, { status: 409 })
   if (!node?.key) return notFound()
   return Response.redirect(await streamUrl({ key: node.key, name: node.name }, parseQuality(new URL(req.url).searchParams.get("quality"))), 302)
 }

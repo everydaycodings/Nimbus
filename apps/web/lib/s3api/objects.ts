@@ -89,6 +89,7 @@ export async function head(c: C, b: Bucket, isHead: boolean) {
     v = await versionOf(node.currentVersionId)
     if (!v) throw new S3Error("NoSuchKey", "The specified key does not exist.", 404)
   }
+  if (v.scanState === "infected") throw new S3Error("AccessDenied", "This file was blocked: it contains a virus.", 403)
   if (!v.etag) await enqueueVersionEtag(v.id)
   const etag = `"${etagOf(v)}"`
   const meta = v.meta as ObjectMeta | null

@@ -69,6 +69,7 @@ const KIND_LABEL = {
   convert_done: "A file finishes converting, or fails (Media Converter)",
   archive_failed: "A saved page fails to capture twice in a row (Website Archiver)",
   server_backup: "A server backup fails twice in a row (More → Server Backup)",
+  virus_found: "A file is found to contain a virus (when virus scanning is on)",
   import_done: "My first import from a cloud service finishes (More → Cloud import)",
   import_failed: "A scheduled import fails twice in a row (More → Cloud import)",
   storage_low: "My storage is nearly full (90%)",

@@ -164,6 +164,10 @@ export type Item = {
   comments?: number
   /** A folder Nimbus made by itself (photo backup, phone backup, partner photos). Missing for everything else. */
   system?: SystemKind
+  /** Virus scan of its current version (null: not checked yet). Missing on older servers. */
+  scan?: import("./scan").ScanState | null
+  /** The virus found, when scan is "infected". */
+  virus?: string | null
 }
 
 export type SystemKind = "camera" | "phone_backup" | "partner" | "documents"
@@ -647,6 +651,7 @@ export type NotificationKind =
   | "convert_done"
   | "archive_failed"
   | "server_backup"
+  | "virus_found"
   | "import_done"
   | "import_failed"
 export type Notification = {

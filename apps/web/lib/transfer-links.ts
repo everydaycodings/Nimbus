@@ -16,6 +16,8 @@ import {
   user,
 } from "@/lib/db/schema"
 import { checkPassword, clientIp } from "@/lib/links"
+import { publicBlock } from "@/lib/scan-rules"
+import { getSettings } from "@/lib/signup"
 import { notify } from "@/lib/notify"
 import { readToken, signToken } from "@/lib/upload-rules"
 
@@ -61,12 +63,16 @@ export async function findTransfer(token: string) {
   }
 }
 
-export const filesOf = (transferId: string) =>
-  db
+// A transfer's files, each with `blocked`: why a public visitor can't have it yet (see gated in links.ts).
+export async function filesOf(transferId: string) {
+  const av = (await getSettings()).avEnabled
+  const rows = await db
     .select()
     .from(transferFiles)
     .where(eq(transferFiles.transferId, transferId))
     .orderBy(asc(transferFiles.name))
+  return rows.map((f) => ({ ...f, blocked: publicBlock(f.scanState, av) }))
+}
 
 const DAY = 24 * 60 * 60 * 1000
 const secure = process.env.NODE_ENV === "production"

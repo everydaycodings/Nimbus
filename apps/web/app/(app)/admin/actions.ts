@@ -32,6 +32,7 @@ import { BUILD_DEFAULTS, pruneCache } from "@/lib/registry/builds"
 import { adminCancelBuild as cancelAnyBuild, adminDeleteRepo, deleteUpstream, revokeToken, saveUpstream, setNamespaceQuota, type UpstreamInput } from "@/lib/registry/manage"
 import { revokeKey } from "@/lib/s3api/manage"
 import { turnCopiesOffAndDelete } from "@/lib/video-copies"
+import { destroy as destroyScanned, release as releaseScan, scanAllNow } from "@/lib/scan"
 import { enqueue, scheduleBackups, scheduleHealth } from "@/lib/redis"
 import { requireAdmin } from "@/lib/session"
 import { getSettings, settingDefault, type SettingKey } from "@/lib/signup"
@@ -649,6 +650,42 @@ export async function setDerive(form: FormData) {
   revalidatePath("/admin", "layout")
 }
 
+// Virus scanning (ClamAV, the clamav compose profile). Blank size: the 1 GB default. Files over the limit show "Too big to scan".
+export async function setVirusScanning(form: FormData) {
+  await requireAdmin()
+  const n = limit(form, "max")
+  const unit = UNITS[String(form.get("unit"))] ?? UNITS.GB
+  await saveSettings({
+    avEnabled: form.get("enabled") === "on",
+    avMaxBytes: n === null ? 2 ** 30 : Math.max(2 ** 20, Math.round(n * unit)),
+    updatedAt: new Date(),
+  })
+  revalidatePath("/admin", "layout")
+}
+
+// Queues every unchecked file now, instead of the worker's 50 a minute.
+export async function scanEverythingNow() {
+  await requireAdmin()
+  const n = await scanAllNow()
+  await audit("settings", { detail: `virus scanning: queued ${n} files` })
+  revalidatePath("/admin", "layout")
+}
+
+// Admin → Storage → Quarantine.
+export async function releaseQuarantined(kind: "file" | "transfer", id: string) {
+  await requireAdmin()
+  const name = await releaseScan(kind === "transfer" ? "transfer" : "file", String(id))
+  if (name) await audit("quarantine_release", { detail: name })
+  revalidatePath("/admin", "layout")
+}
+
+export async function deleteQuarantined(kind: "file" | "transfer", id: string) {
+  await requireAdmin()
+  const name = await destroyScanned(kind === "transfer" ? "transfer" : "file", String(id))
+  if (name) await audit("quarantine_delete", { detail: name })
+  revalidatePath("/admin", "layout")
+}
+
 // Data-saver video copies: the worker makes 720p and 480p copies of videos. Blank cap: no limit
 // on their total size. Off stops new copies; existing ones keep playing.
 export async function setVideoCopies(form: FormData) {
@@ -860,6 +897,8 @@ const RESETTABLE: SettingKey[] = [
   "mapStyleUrl",
   "deriveConcurrency",
   "deriveMaxBytes",
+  "avEnabled",
+  "avMaxBytes",
   "videoCopies",
   "videoCopyCapBytes",
   "toastPosition",

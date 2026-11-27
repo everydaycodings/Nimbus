@@ -1,5 +1,6 @@
 import type { Item, PhotoItem, Role, SystemKind, Tag, Version } from "@nimbus/shared/api"
 import { OFFICE_EXT, TYPE_KEYS, formatBytes, previewKind, typeKeyOf } from "@nimbus/shared/file-rules"
+import { scanLine } from "@nimbus/shared/scan"
 import { useQuery } from "@tanstack/react-query"
 import { router } from "expo-router"
 import * as ImagePicker from "expo-image-picker"
@@ -355,11 +356,13 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
   const media = items.every((i) => i.kind === "file" && ["image", "video"].includes(typeKeyOf("file", i.mime, i.name)))
   const mine = items.every((i) => !i.role && !i.shortcut)
   const partnerPhoto = media && items.every((i) => (i as PhotoItem).fromPartner)
+  // A file with a virus in it is locked: the server refuses its bytes, so these rows would only fail.
+  const infected = items.some((i) => i.scan === "infected")
   return (
     <Sheet onClose={onClose} header={itemsHeader(items)}>
       {one?.kind === "folder" && <SheetRow label="Open" icon={ic(FolderOpen)} onPress={() => onOpen(one)} />}
       {onSelectAll && <SheetRow label="Select all" icon={ic(SelectionAll)} onPress={onSelectAll} />}
-      {one && shareable(one, role) && (
+      {one && shareable(one, role) && !infected && (
         <>
           <SheetRow
             label="Share"
@@ -392,7 +395,7 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
           )}
         </>
       )}
-      <SheetRow
+      {!infected && <SheetRow
         label={file ? "Download" : "Download as ZIP"}
         needsNet
         icon={ic(DownloadSimple)}
@@ -401,8 +404,8 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
           done()
           onClose()
         }}
-      />
-      {syncAvailable && (
+      />}
+      {syncAvailable && !infected && (
         <SheetRow
           label="Save to device…"
           detail="An SD card, USB drive or any folder"
@@ -415,7 +418,7 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
         />
       )}
       {!trash && <DocumentRows items={items} />}
-      {file && (
+      {file && !infected && (
         <SheetRow
           label="Open with"
           needsNet={!offline.snap.files.has(file.id)}
@@ -712,6 +715,9 @@ function DetailsSheet({ item, role, trash, tags, onChange, onClose, ask }: Props
     ["Owner", value(d?.owner)],
     ["Created", value(d && full(d.createdAt))],
     ["Modified", <Text key="m">{full(item.updatedAt)}</Text>],
+    ...(scanLine(item.scan, item.virus)
+      ? [["Virus scan", <Text key="scan" color={item.scan === "infected" ? c.destructive : undefined}>{scanLine(item.scan, item.virus)}</Text>] as [string, ReactNode]]
+      : []),
     ...(item.trashedAt ? [["Trashed", <Text key="tr">{full(item.trashedAt)}</Text>] as [string, ReactNode]] : []),
   ]
   const sharingLine = value(d && (d.shares === null ? "Shared with you" : d.shares ? `Shared ${plural(d.shares, "time")}` : "Only you"))

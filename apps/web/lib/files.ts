@@ -48,6 +48,7 @@ import {
 } from "@/lib/file-rules"
 import { parsePhotoCursor, photoCursor } from "@nimbus/shared/photos"
 import { decodeMentions, mentionIds } from "@nimbus/shared/comments"
+import type { ScanState } from "@nimbus/shared/scan"
 import type { SystemKind, TextPlace } from "@nimbus/shared/api"
 import { hasDocTokens, parseDocTokens } from "@/lib/doc-search"
 import { mixHits } from "@/lib/ml"
@@ -94,6 +95,9 @@ export type Item = {
   bucket?: string
   // The viewer's own Documents entry for this file, when it has one.
   doc?: "review" | "confirmed" | "dismissed" | null
+  // Virus scan of its current version (null: not checked yet), and the virus when infected.
+  scan?: ScanState | null
+  virus?: string | null
 }
 
 export type Tag = { id: string; name: string; color: TagColor }
@@ -163,6 +167,10 @@ const cols = (viewer: string) => ({
     where node_id = "nodes".id and parent_id is null and resolved_at is null)`,
   doc: sql<Item["doc"]>`(select status from documents
     where node_id = "nodes".id and owner_id = ${viewer})`,
+  scan: sql<ScanState | null>`(select scan_state from file_versions
+    where id = "nodes".current_version_id)`,
+  virus: sql<string | null>`(select scan_virus from file_versions
+    where id = "nodes".current_version_id and scan_state = 'infected')`,
 })
 
 type Row = Omit<Item, "updatedAt" | "trashedAt" | "system" | "bucket"> & {
@@ -875,26 +883,36 @@ export async function openableFile(
   if (!UUID.test(id) || (v && !UUID.test(v))) return null
   const a = await accessOne(userId, id)
   if (!a || a.kind !== "file" || (a.trashed && a.role !== "owner")) return null
-  const [row] = await db
+  const [{ scan, ...row }] = await db
     .select({
       name: nodes.name,
       ownerId: nodes.ownerId,
       versionId: nodes.currentVersionId,
       key: nodes.s3Key,
       mime: nodes.mime,
+      scan: sql<string | null>`(select scan_state from file_versions where id = "nodes".current_version_id)`,
     })
     .from(nodes)
     .where(eq(nodes.id, id))
+  // A file with a virus in it can't be opened, previewed, downloaded or cast, here or anywhere that asks here.
   if (!row?.key) return null
   const mine = a.role === "owner"
   if (!v || v === row.versionId)
-    return { ...row, key: row.key, mine, role: a.role }
+    return scan === "infected" ? null : { ...row, key: row.key, mine, role: a.role }
   if (!atLeast(a.role, "editor")) return null
   const [ver] = await db
-    .select({ key: fileVersions.s3Key, mime: fileVersions.mime })
+    .select({ key: fileVersions.s3Key, mime: fileVersions.mime, scan: fileVersions.scanState })
     .from(fileVersions)
     .where(and(eq(fileVersions.id, v), eq(fileVersions.nodeId, id)))
-  return ver ? { ...row, ...ver, versionId: v, mine, role: a.role } : null
+  return ver && ver.scan !== "infected" ? { ...row, key: ver.key, mime: ver.mime, versionId: v, mine, role: a.role } : null
+}
+
+// Is this file's current version infected? For the paths that serve bytes without openableFile.
+export async function infectedNode(nodeId: string) {
+  const [row] = await db.execute<{ bad: boolean }>(sql`
+    select exists (select 1 from nodes n join file_versions v on v.id = n.current_version_id
+      where n.id = ${nodeId} and v.scan_state = 'infected') as bad`)
+  return Boolean(row?.bad)
 }
 
 // One item as `viewer` would see it in a list. Callers check access.

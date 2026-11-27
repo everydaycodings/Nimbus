@@ -305,7 +305,9 @@ export function PhotosTimeline({
                               if (!next.delete(p.id)) next.add(p.id)
                               return next
                             })
-                          : (setStart(undefined), setOpen(before + i))
+                          : p.scan === "infected"
+                            ? (setDetails(p), setDetailsOpen(true))
+                            : (setStart(undefined), setOpen(before + i))
                       }
                       aria-label={p.name}
                       aria-pressed={picked ? picked.has(p.id) : undefined}
@@ -321,6 +323,14 @@ export function PhotosTimeline({
                         >
                           <UsersIcon weight="fill" className="size-3 shrink-0" />
                           <span className="truncate">{p.owner}</span>
+                        </span>
+                      )}
+                      {p.scan === "infected" && !picked && (
+                        <span
+                          title={`Virus found: ${p.virus ?? "unknown"}`}
+                          className="absolute top-1 left-1 rounded-full bg-destructive px-1.5 py-0.5 text-[11px] font-medium text-white"
+                        >
+                          Quarantined
                         </span>
                       )}
                       {picked && (

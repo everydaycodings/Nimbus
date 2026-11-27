@@ -99,8 +99,21 @@ services:
     ports: ["127.0.0.1:${ML_PORT:-8100}:8000"]
     volumes: [ml-models:/models]
 
+  # Optional virus scanner: docker compose --profile clamav up -d, then turn scanning on in
+  # /admin/system/virus-scanning and set CLAMD_HOST=localhost in apps/web/.env.local (CLAMD_PORT if you changed it).
+  # Needs about 1.5 GB of RAM and a few minutes to download signatures on first start.
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [clamav]
+    mem_limit: ${NIMBUS_CLAMAV_MEMORY:-2g}
+    ports: ["127.0.0.1:${CLAMAV_PORT:-3310}:3310"]
+    volumes:
+      - clamav-db:/var/lib/clamav
+      - ../services/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+
 volumes:
   postgres:
   minio:
   redis:
   ml-models:
+  clamav-db:

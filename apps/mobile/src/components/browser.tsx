@@ -283,6 +283,10 @@ export function Browser({
       return
     }
     if (!available(item)) return snack({ text: "Not available offline." })
+    if (item.scan === "infected") {
+      snack({ text: "This file contains a virus and is locked." })
+      return setSheet({ kind: "details", item })
+    }
     onOpened?.()
     if (item.kind === "folder" && !isTrash) open(item)
     else if (isTrash) setSheet({ kind: "details", item })

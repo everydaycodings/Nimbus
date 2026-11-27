@@ -252,6 +252,7 @@ async function describe(userId: string, ids?: string[]) {
           : `Registry ${d.what ?? "mirror"} “${d.name ?? "unnamed"}” failed ${d.streak ?? "2"} times in a row${d.error ? `: ${d.error}` : ""}`,
       server_backup: `Server backup “${d.job ?? "unnamed"}” failed ${d.streak ?? "2"} times in a row${d.error ? `: ${d.error}` : ""}`,
       archive_failed: `Couldn't archive “${d.name ?? "a page"}” ${d.streak ?? "2"} times in a row${d.error ? `: ${d.error}` : ""}`,
+      virus_found: `${d.name ? `“${d.name}”` : item} contains a virus${d.virus ? ` (${d.virus})` : ""} and was quarantined`,
       secrets: d.text ?? "Something needs a look in Secrets",
     }[r.kind]
     const seen = r.nodeId ? access.get(r.nodeId) : undefined
@@ -302,6 +303,8 @@ async function describe(userId: string, ids?: string[]) {
             ? `/documents?open=${r.nodeId}`
           : r.kind === "transfer_download"
             ? "/transfers"
+          : r.kind === "virus_found"
+            ? (d.href ?? "/")
           : !seen
             ? "/shared"
             : r.kindOf === "folder"

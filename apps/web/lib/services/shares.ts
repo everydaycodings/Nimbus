@@ -15,7 +15,7 @@ import {
 } from "@/lib/db/schema"
 import { appUrl, emailEnabled, message, sendInBackground } from "@/lib/email"
 import { REQUEST_TYPES } from "@/lib/file-rules"
-import { UUID } from "@/lib/files"
+import { UUID, infectedNode } from "@/lib/files"
 import { hashLinkPassword, newLinkToken } from "@/lib/links"
 import { moveDocuments } from "@/lib/doc-transfer"
 import { notify } from "@/lib/notify"
@@ -436,6 +436,8 @@ export async function createLink(
 ): Promise<Result & { id?: string }> {
   const a = await mayShare(me.id, nodeId)
   if (!a) return { error: NOT_ALLOWED }
+  if (a.kind === "file" && (await infectedNode(nodeId)))
+    return { error: "This file contains a virus and can't be shared." }
   if (opts.request && a.kind !== "folder")
     return { error: "Only folders can take file requests." }
   const settings = await getSettings()

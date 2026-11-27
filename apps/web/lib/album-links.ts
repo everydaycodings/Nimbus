@@ -17,7 +17,8 @@ import {
 } from "@/lib/db/schema"
 import { UUID } from "@/lib/file-rules"
 import { photoItems } from "@/lib/files"
-import { checkPassword, clientIp } from "@/lib/links"
+import { checkPassword, clientIp, gated } from "@/lib/links"
+import type { ScanState } from "@nimbus/shared/scan"
 import { readToken, signToken } from "@/lib/upload-rules"
 
 export type AlbumLink = NonNullable<Awaited<ReturnType<typeof findAlbumLink>>>
@@ -106,7 +107,13 @@ export async function countAlbumView(id: string) {
 export async function albumNode(link: AlbumLink, id: string) {
   if (!UUID.test(id)) return null
   const [row] = await db
-    .select({ id: nodes.id, name: nodes.name, key: nodes.s3Key, mime: nodes.mime })
+    .select({
+      id: nodes.id,
+      name: nodes.name,
+      key: nodes.s3Key,
+      mime: nodes.mime,
+      scan: sql<ScanState | null>`(select scan_state from file_versions where id = "nodes".current_version_id)`,
+    })
     .from(albumItems)
     .innerJoin(nodes, eq(nodes.id, albumItems.nodeId))
     .where(
@@ -118,7 +125,7 @@ export async function albumNode(link: AlbumLink, id: string) {
         isNull(nodes.vaultId)
       )
     )
-  return row ?? null
+  return row ? gated(row) : null
 }
 
 // The album's photos as a visitor sees them: no tags, stars, owners, sharing facts or comments.

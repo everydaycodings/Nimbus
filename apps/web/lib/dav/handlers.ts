@@ -37,6 +37,7 @@ import { isDropped, isJunk, mimeOf } from "@/lib/file-rules"
 import { notifyEdit } from "@/lib/notify"
 import { checkStorage, getUsage, spaceLeft } from "@/lib/quota"
 import { enqueueDerive } from "@/lib/redis"
+import { infectedNode } from "@/lib/files"
 import { getRange } from "@/lib/s3"
 import { mimeFor, storeFile } from "@/lib/store-file"
 import {
@@ -174,6 +175,7 @@ export async function get(c: Ctx, head: boolean) {
     })
   }
   const n = place.node
+  if (await infectedNode(n.id)) return say(403, "This file was blocked: it contains a virus.")
   const etag = `"${n.currentVersionId ?? n.id}"`
   const headers: Record<string, string> = {
     "Content-Type": typeOf(n),

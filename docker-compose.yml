@@ -14,6 +14,7 @@ name: nimbus
 #   scan      scan registry images with Trivy (needs registry; ~1 GB)
 #   build     build images from GitHub, git or uploads with BuildKit (needs registry; BUILD_MEM/BUILD_CPUS cap it)
 #   ml        run nimbus-ml, the optional AI service (speech, photo and face search)
+#   clamav    run ClamAV for virus scanning (about 1.5 GB of RAM; turn it on in Admin → System → Virus scanning)
 
 x-nimbus: &nimbus
   image: nimbus-app:latest
@@ -27,6 +28,9 @@ x-nimbus: &nimbus
     TUS_URL: https://${DOMAIN}/files/
     ML_URL: http://ml:8000
     ML_TOKEN: ${ML_TOKEN:-}
+    # The clamav service (profile "clamav"); used only while virus scanning is on.
+    CLAMD_HOST: clamav
+    CLAMD_PORT: "3310"
     # Set by setup.sh when image scanning is on; the scanner reads the registry through the registry service.
     REGISTRY_SCAN_URL: ${REGISTRY_SCAN_URL:-}
     REGISTRY_SCAN_SECRET: ${REGISTRY_SCAN_SECRET:-}
@@ -172,6 +176,23 @@ services:
       test: ["CMD", "curl", "-fs", "http://localhost:8000/health"]
       interval: 30s
       retries: 3
+
+  # Optional virus scanner (profile "clamav"): clamd on 3310 inside the compose network, nothing published.
+  # Needs about 1.5 GB of RAM for its signatures, and downloads them on first start (a few minutes). The worker streams
+  # files to it; turn scanning on in Admin → System → Virus scanning. clamd.conf lifts its size caps to 4 GB.
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [clamav]
+    restart: unless-stopped
+    mem_limit: ${NIMBUS_CLAMAV_MEMORY:-2g}
+    volumes:
+      - clamav-db:/var/lib/clamav
+      - ./services/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'PING\\n' | nc -w 2 127.0.0.1 3310 | grep -q PONG"]
+      interval: 30s
+      retries: 3
+      start_period: 300s
 
   # Optional browser service (profile "browser") for the Website archive: headless Chromium over the
   # Chrome DevTools protocol. Nothing is published; Nimbus reaches it inside the compose network.
@@ -332,6 +353,7 @@ volumes:
   redis:
   ntfy:
   ml-models:
+  clamav-db:
   trivy-cache:
   buildkit-cache:
   build-work:

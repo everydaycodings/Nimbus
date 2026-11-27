@@ -28,6 +28,7 @@ import {
   type Status,
 } from "@/lib/health-rules"
 import { notify } from "@/lib/notify"
+import { ping, version as clamdVersion } from "@/lib/clamd"
 import { buildsHealth } from "@/lib/registry/builds"
 import { ml as mlClient, mlBase } from "@/lib/ml"
 import { DOCS_KEY, HEARTBEAT_KEY, INDEXER_KEY, ML_KEY, redis } from "@/lib/redis"
@@ -220,6 +221,13 @@ const PROBES: Record<Service, (s: Settings) => Promise<Found>> = {
       for (const { id } of await admins())
         await notify(id, "service_health", { data: { service: "builds", state: "warn", detail: b.warn } })
     return b
+  },
+
+  // Pings clamd (the clamav compose service). Off with scanning; failing when it's on but unreachable.
+  async clamav(s) {
+    if (!s.avEnabled) return off("Virus scanning is turned off.")
+    await ping()
+    return { detail: `${await clamdVersion()} answered.` }
   },
 
   async oauth() {

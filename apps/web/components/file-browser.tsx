@@ -426,8 +426,20 @@ export function FileBrowser({
     setSelecting(true)
   }
 
+  // A file with a virus in it is locked: say so instead of opening, downloading or sharing it.
+  function quarantined(items: Item[]) {
+    const bad = items.find((i) => i.scan === "infected")
+    if (bad)
+      setNotice({
+        text: `“${bad.name}” contains a virus (${bad.virus ?? "unknown"}) and is locked. Delete it, or ask an admin if you think it's a mistake.`,
+        error: true,
+      })
+    return Boolean(bad)
+  }
+
   // Folders open in place; files open in the previewer.
   function open(item: Item) {
+    if (item.kind === "file" && quarantined([item])) return
     if (item.kind === "file") showPreview(item.id)
     else if (canEdit) router.push(`/folders/${item.id}`)
   }
@@ -798,7 +810,7 @@ export function FileBrowser({
       {
         label: "Download",
         icon: DownloadSimpleIcon,
-        run: () => download(t),
+        run: () => !quarantined(t) && download(t),
       },
       one &&
         !one.shortcut &&
@@ -1385,6 +1397,14 @@ export function FileBrowser({
           </span>
         )}
         {inline && item.bucket && <BucketBadge name={item.bucket} folder={item.name} className="max-sm:hidden" />}
+        {item.scan === "infected" && (
+          <span
+            title={`Virus found: ${item.virus ?? "unknown"}`}
+            className="shrink-0 rounded-full bg-destructive/10 px-1.5 py-px text-[11px] font-medium text-destructive"
+          >
+            Quarantined
+          </span>
+        )}
         {item.starred && view !== "starred" && (
           <StarIcon
             weight="fill"

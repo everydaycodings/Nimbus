@@ -72,6 +72,11 @@ function Markers({ item, tags, pinned, pending }: { item: Item; tags: Map<string
   const dots = item.tags.map((id) => tags.get(id)).filter((t): t is Tag => !!t)
   return (
     <>
+      {item.scan === "infected" && (
+        <Text variant="caption" color={c.destructive} style={{ fontWeight: "600" }}>
+          Quarantined
+        </Text>
+      )}
       {pinned && <ArrowCircleDown size={14} weight="fill" color={c.brand} />}
       {pending && <Clock size={14} color={c.warning} />}
       {item.starred && <Star size={14} weight="fill" color={c.mutedForeground} />}

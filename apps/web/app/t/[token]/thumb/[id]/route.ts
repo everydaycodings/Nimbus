@@ -12,7 +12,7 @@ export async function GET(
   const t = await openTransfer(token)
   if (!t) return notFound()
   const file = (await filesOf(t.id)).find((f) => f.id === id)
-  if (!file?.thumb) return notFound()
+  if (!file?.thumb || file.scanState === "infected") return notFound()
   try {
     return new Response(await getStream(thumbKey(file.s3Key)), {
       headers: {
