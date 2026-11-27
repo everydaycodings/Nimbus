@@ -89,7 +89,7 @@ export function PhotosRail({
       onPointerCancel={() => setDrag(false)}
       onPointerLeave={() => setHover(null)}
       className={cn(
-        "fixed top-44 right-0 bottom-8 z-20 w-8 touch-none cursor-pointer select-none rounded-l-lg outline-none transition-opacity duration-300 focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:w-9",
+        "fixed top-20 right-0 bottom-8 z-20 w-8 touch-none cursor-pointer select-none rounded-l-lg outline-none transition-opacity duration-300 focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:w-9",
         scrolling || focus || drag || hover ? "opacity-100" : "opacity-0 hover:opacity-100"
       )}
     >
