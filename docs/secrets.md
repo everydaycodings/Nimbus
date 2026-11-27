@@ -38,6 +38,18 @@ The `nimbus` command comes in three forms. Pick one:
 
 Your server hands out every form. No sign-in is needed to download, and nothing comes from npm.
 
+Quickest: one line picks the right build for the machine and puts `nimbus` on your PATH (run it again to update):
+
+```bash
+curl -fsSL https://nimbus.example.com/cli/install.sh | sh          # Linux, macOS
+```
+
+```powershell
+irm https://nimbus.example.com/cli/install.ps1 | iex               # Windows
+```
+
+It installs to `/usr/local/bin` when that's writable, otherwise `~/.local/bin` (set `NIMBUS_INSTALL_DIR` to choose). Then `nimbus login --server https://nimbus.example.com`.
+
 Node CLI, as a package (puts `nimbus` on your PATH):
 
 ```bash

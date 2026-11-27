@@ -1,7 +1,9 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/ssr"
 import Link from "next/link"
 
+import { CopyButton } from "@/components/copy-button"
 import { ApproveBox, Devices, Downloads } from "@/components/secrets/device-panel"
+import { appUrl } from "@/lib/email"
 import { listBinaries, listNodeFiles } from "@/lib/secrets/cli-files"
 import { listCliTokens, lookupDevice, tokenPolicy } from "@/lib/secrets/tokens"
 import { requireMember } from "@/lib/session"
@@ -38,9 +40,10 @@ export default async function CliPage({ searchParams }: { searchParams: Promise<
         </p>
       )}
       {code && pol.cli && <ApproveBox code={code} device={device} />}
+      {pol.cli && <Install server={appUrl().replace(/\/+$/, "")} />}
       <section className="flex flex-col gap-2" aria-label="Your files">
         <h2 className="text-base font-semibold">Your files</h2>
-        <p className="text-sm text-pretty text-muted-foreground">Download the command line, then sign in with <code>nimbus login --server {"<this address>"}</code>.</p>
+        <p className="text-sm text-pretty text-muted-foreground">Once it's installed and signed in:</p>
         <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs">{`nimbus upload ~/Documents --to Backup
 nimbus upload ~/Pictures --photos
 nimbus download Backup ~/restore
@@ -53,5 +56,35 @@ nimbus sync ~/site Sites/site --dry-run`}</pre>
       </section>
       <Devices tokens={tokens} />
     </div>
+  )
+}
+
+// One line to paste in a terminal; the script picks the right build for the machine.
+function Install({ server }: { server: string }) {
+  const rows = [
+    { os: "Linux and macOS", cmd: `curl -fsSL ${server}/cli/install.sh | sh` },
+    { os: "Windows (PowerShell)", cmd: `irm ${server}/cli/install.ps1 | iex` },
+  ]
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="install-title">
+      <h2 id="install-title" className="text-base font-semibold">Install</h2>
+      <p className="text-sm text-pretty text-muted-foreground">
+        Paste one line in a terminal. It downloads the right build from this server and puts <code>nimbus</code> on your PATH. Run it again to update.
+      </p>
+      <div className="flex flex-col gap-2">
+        {rows.map((r) => (
+          <div key={r.os} className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">{r.os}</span>
+            <div className="flex items-center gap-2 rounded-lg border bg-muted/40 py-1.5 pr-1.5 pl-3">
+              <code className="min-w-0 flex-1 overflow-x-auto text-xs whitespace-nowrap">{r.cmd}</code>
+              <CopyButton value={r.cmd} label={`Copy the ${r.os} install command`} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm text-pretty text-muted-foreground">
+        Then sign in: <code>nimbus login --server {server}</code>
+      </p>
+    </section>
   )
 }
