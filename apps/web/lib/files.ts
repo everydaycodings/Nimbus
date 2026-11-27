@@ -381,6 +381,21 @@ export async function photoItems(
   }
 }
 
+export const photoWhere = (viewer: string, partners = true) =>
+  partners ? or(ownMedia(viewer), partnerMedia(viewer)) : ownMedia(viewer)
+
+// How many photos per month ("2019-03", UTC), newest month first: the timeline scrubber's map.
+export async function photoMonths(viewer: string, partners = true) {
+  const m = sql<string>`to_char(${photoWhen} at time zone 'UTC', 'YYYY-MM')`
+  return db
+    .select({ m, n: sql<number>`count(*)`.mapWith(Number) })
+    .from(nodes)
+    .innerJoin(fileVersions, eq(fileVersions.id, nodes.currentVersionId))
+    .where(photoWhere(viewer, partners))
+    .groupBy(m)
+    .orderBy(desc(m))
+}
+
 // The viewer's own photos and videos (the Photos timeline), plus their partners' (marked
 // `fromPartner`) unless left out.
 export async function listPhotos(
@@ -389,12 +404,7 @@ export async function listPhotos(
   cursor?: string,
   partners = true
 ) {
-  const r = await photoItems(
-    viewer,
-    partners ? or(ownMedia(viewer), partnerMedia(viewer)) : ownMedia(viewer),
-    limit,
-    cursor
-  )
+  const r = await photoItems(viewer, photoWhere(viewer, partners), limit, cursor)
   return {
     ...r,
     items: r.items.map((i) => (i.owner ? { ...i, fromPartner: true } : i)),

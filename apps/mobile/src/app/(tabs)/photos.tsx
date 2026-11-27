@@ -1,7 +1,7 @@
-import { monthTitle } from "@nimbus/shared/photos"
+import { type MonthCount, monthAt, monthLayout, monthTitle } from "@nimbus/shared/photos"
 import { router } from "expo-router"
 import { GridFour, Slideshow, SlidersHorizontal, SquaresFour } from "phosphor-react-native"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FlatList, RefreshControl, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import { Gesture, GestureDetector } from "react-native-gesture-handler"
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated"
@@ -15,7 +15,7 @@ import { GAP, PhotoTile } from "@/components/photo-grid"
 import { Bar, Button, IconButton, Spinner, Text } from "@/components/ui"
 import { useApi } from "@/lib/files"
 import { photoRows, type PhotoRow } from "@/lib/photo-rows"
-import { localDate, useMemories, usePhotos } from "@/lib/photos"
+import { localDate, useMemories, usePhotoMonths, usePhotos } from "@/lib/photos"
 import { useAi, usePeople } from "@/lib/people"
 import { openPreview } from "@/lib/preview-session"
 import { usePrefs } from "@/lib/prefs"
@@ -41,38 +41,67 @@ function rowAt(layout: { offset: number }[], y: number) {
   return lo
 }
 
-// A strip along the right edge: drag it to jump through the library, with the month you are at.
-function FastScroller({ height, total, scrollY, rows, layout, onJump }: { height: number; total: number; scrollY: { value: number }; rows: ListRow[]; layout: { offset: number }[]; onJump: (y: number) => void }) {
-  const [drag, setDrag] = useState<number | null>(null)
+// A strip along the right edge: drag it to jump through the library, with the month you are at. With the
+// server's month counts the handle is spread by photos per month, so it works before every page has loaded:
+// a month not loaded yet scrolls to the end of what is, and lands on the month once its page arrives.
+function FastScroller({ height, total, scrollY, rows, layout, months, onJump }: { height: number; total: number; scrollY: { value: number }; rows: ListRow[]; layout: { offset: number }[]; months: MonthCount[]; onJump: (y: number) => void }) {
+  const [drag, setDrag] = useState<string | null>(null)
+  const dragging = useSharedValue(0)
+  const dragAt = useSharedValue(0)
+  const pending = useRef<string | null>(null)
   const span = Math.max(1, total - height)
   const room = Math.max(1, height - HANDLE_H)
-  const handle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(0, Math.min(1, scrollY.value / span)) * room }] }))
+  const boxes = useMemo(() => monthLayout(months, 1, 1, 0), [months])
+  const all = boxes.length ? boxes[boxes.length - 1].top + boxes[boxes.length - 1].height : 1
+  const handle = useAnimatedStyle(() => ({ transform: [{ translateY: (dragging.value ? dragAt.value : Math.max(0, Math.min(1, scrollY.value / span))) * room }] }))
+  const jumpTo = (m: string) => {
+    const i = rows.findIndex((r) => r.type === "month" && r.month === m)
+    pending.current = i < 0 ? m : null
+    onJump(i < 0 ? span : layout[i].offset)
+  }
+  // Pages arriving: keep following until the month's header is there.
+  useEffect(() => {
+    if (pending.current) jumpTo(pending.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows])
   const at = (y: number) => {
     const f = Math.max(0, Math.min(1, (y - HANDLE_H / 2) / room))
-    const offset = f * span
-    onJump(offset)
-    setDrag(offset)
+    dragging.value = 1
+    dragAt.value = f
+    if (boxes.length >= 2) {
+      const m = monthAt(f * all, boxes)!
+      setDrag(m)
+      jumpTo(m)
+    } else {
+      onJump(f * span)
+      setDrag(rows[rowAt(layout, f * span)]?.month || null)
+    }
   }
-  const month = drag === null ? null : rows[rowAt(layout, drag)]?.month || null
   return (
     <View
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
-      onResponderGrant={(e) => at(e.nativeEvent.locationY)}
+      onResponderGrant={(e) => {
+        pending.current = null
+        at(e.nativeEvent.locationY)
+      }}
       onResponderMove={(e) => at(e.nativeEvent.locationY)}
-      onResponderRelease={() => setDrag(null)}
+      onResponderRelease={() => {
+        dragging.value = 0
+        setDrag(null)
+      }}
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel="Scroll through your photos by date"
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-      onAccessibilityAction={(e) => onJump(Math.max(0, Math.min(span, (drag ?? scrollY.value) + (e.nativeEvent.actionName === "increment" ? 1 : -1) * height)))}
+      onAccessibilityAction={(e) => onJump(Math.max(0, Math.min(span, scrollY.value + (e.nativeEvent.actionName === "increment" ? 1 : -1) * height)))}
       style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 32 }}
     >
       <Animated.View pointerEvents="none" style={[{ position: "absolute", right: 4, top: 0, width: drag === null ? 4 : 6, height: HANDLE_H, borderRadius: 3, backgroundColor: drag === null ? "rgba(255,255,255,0.35)" : c.brand }, handle]}>
-        {month && (
+        {drag && (
           <View style={{ position: "absolute", right: 16, top: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.muted, borderWidth: 1, borderColor: c.border }}>
-            <Text variant="label" numberOfLines={1}>{monthTitle(month, LONG)}</Text>
+            <Text variant="label" numberOfLines={1}>{monthTitle(drag, LONG)}</Text>
           </View>
         )}
       </Animated.View>
@@ -84,6 +113,8 @@ export default function Photos() {
   const { account, id } = useApi()
   const [prefs, setPrefs] = usePrefs(id)
   const photos = usePhotos()
+  const months = usePhotoMonths().data
+  const counts = useMemo(() => (months && months.length >= 2 ? new Map(months.map((x) => [x.m, x.n])) : undefined), [months])
   const sheets = usePhotoSheet()
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [refreshing, setRefreshing] = useState(false)
@@ -105,9 +136,9 @@ export default function Photos() {
   const leadH = (cards ? STRIP_H : 0) + (named.length ? PEOPLE_H : 0)
   // The On this day strip and the People row are the list's first row, so the fast scroller's offsets still add up.
   const rows = useMemo<ListRow[]>(() => {
-    const body = photoRows(photos.items, perRow)
+    const body = photoRows(photos.items, perRow, new Date(), counts)
     return leadH ? [{ type: "lead", key: "lead", month: "" }, ...body] : body
-  }, [photos.items, perRow, leadH])
+  }, [photos.items, perRow, leadH, counts])
   const layout = useMemo(
     () =>
       rows.reduce<{ length: number; offset: number }[]>((all, r) => {
@@ -248,7 +279,7 @@ export default function Photos() {
               }
             />
           )}
-          {total > box.h * 2 && <FastScroller height={box.h} total={total} scrollY={scrollY} rows={rows} layout={layout} onJump={(y) => list.current?.scrollToOffset({ offset: y, animated: false })} />}
+          {total > box.h * 2 && <FastScroller height={box.h} total={total} scrollY={scrollY} rows={rows} layout={layout} months={counts ? months! : []} onJump={(y) => list.current?.scrollToOffset({ offset: y, animated: false })} />}
         </View>
       </GestureDetector>
     </View>

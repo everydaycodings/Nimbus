@@ -1,4 +1,4 @@
-import type { AlbumResponse, AlbumsResponse, MemoriesResponse, MemoryHidesResponse, NewMemoryHide, PartnerResponse, PhotosResponse, PlacesResponse, SmartGroup } from "@nimbus/shared/api"
+import type { AlbumResponse, AlbumsResponse, MemoriesResponse, MemoryHidesResponse, NewMemoryHide, PartnerResponse, PhotoMonthsResponse, PhotosResponse, PlacesResponse, SmartGroup } from "@nimbus/shared/api"
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo } from "react"
 
@@ -24,6 +24,12 @@ export function usePhotos() {
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
   return { ...query, items, total: query.data?.pages[0]?.total ?? 0 }
+}
+
+// Photos per month, newest first: the fast scroller's map and the headers' counts.
+export function usePhotoMonths() {
+  const api = useApi()
+  return useQuery({ queryKey: [api.id, "photos", "months"], queryFn: () => api.get<PhotoMonthsResponse>("/photos/months"), select: (d) => d.months })
 }
 
 // Thumbnail address for a tile, with the sign-in header expo-image needs.

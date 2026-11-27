@@ -9,7 +9,7 @@ import {
   PlayIcon,
   UsersIcon,
 } from "@phosphor-icons/react"
-import { groupByMonth, monthTitle } from "@nimbus/shared/photos"
+import { groupByMonth, type MonthCount, monthLayout, monthTitle } from "@nimbus/shared/photos"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -31,6 +31,7 @@ import {
   usePeople,
 } from "@/components/people"
 import { PhotoMenu } from "@/components/photo-menu"
+import { PhotosRail } from "@/components/photos-rail"
 import { canEditItem, Previewer } from "@/components/previewer"
 import { Slideshow } from "@/components/slideshow"
 import type { PlaceStart } from "@/components/text-places"
@@ -39,7 +40,7 @@ import { useNotice } from "@/components/toaster"
 import { Button } from "@/components/ui/button"
 import { IMAGE, VIDEO } from "@/lib/file-rules"
 import { cn } from "@/lib/utils"
-import type { PartnerShare, PhotoItem, PhotoPerson, SmartGroup } from "@nimbus/shared/api"
+import type { PartnerShare, PhotoItem, PhotoMonthsResponse, PhotoPerson, SmartGroup } from "@nimbus/shared/api"
 
 type Page = { items: PhotoItem[]; total: number; nextCursor: string | null }
 
@@ -93,6 +94,13 @@ export function PhotoChips({ active, mapOn }: { active: string; mapOn: boolean }
 
 // Square tiles per row, from big to small.
 const ZOOMS = [3, 5, 7, 9]
+// A month header's height and the gap between tiles (gap-1), for the placeholders of months not loaded yet.
+const HEAD_H = 36
+const TILE_GAP = 4
+
+// Newest first, like the server's order.
+const newest = (a: PhotoItem, b: PhotoItem) => (a.takenAt === b.takenAt ? (a.id < b.id ? 1 : -1) : a.takenAt < b.takenAt ? 1 : -1)
+const utcMonth = (p: PhotoItem) => p.takenAt.slice(0, 7)
 
 // Every photo and video of mine by date taken, month by month. The same
 // endpoint as the app's Photos tab.
@@ -118,7 +126,7 @@ export function PhotosTimeline({
   const [partnersHidden, setPartnersHidden] = useState(partners.every((p) => p.hidden))
   const [total, setTotal] = useState(first.total)
   const [slides, setSlides] = useState(false)
-  const [items, setItems] = useState(first.items)
+  const [all, setItems] = useState(first.items)
   const [cursor, setCursor] = useState(first.nextCursor)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -135,7 +143,114 @@ export function PhotosTimeline({
   const [picked, setPicked] = useState<Set<string> | null>(null)
   const [moving, setMoving] = useState(false)
   const [busy, setBusy] = useState(false)
-  const groups = useMemo(() => groupByMonth(items), [items])
+  // The scrubber (all photos only): every month's count up front, and a month's photos are fetched when it
+  // scrolls into view or the rail jumps to it. `done` are the months whose photos are all in `all`.
+  // Months are UTC, like the server's counts, so a header's count always matches its photos.
+  const [months, setMonths] = useState<MonthCount[]>([])
+  const [done, setDone] = useState<Set<string>>(new Set())
+  const [width, setWidth] = useState(0)
+  const [current, setCurrent] = useState<string | null>(null)
+  const [scrolling, setScrolling] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const fetching = useRef(new Set<string>())
+  const scrub = !group && !person && months.length >= 2
+  const items = useMemo(() => (scrub ? all.filter((p) => done.has(utcMonth(p))) : all), [scrub, all, done])
+  const counts = useMemo(() => new Map(months.map((x) => [x.m, x.n])), [months])
+  const sections = useMemo(() => {
+    if (!scrub) return groupByMonth(items).map((g) => ({ key: g.key, items: g.items as PhotoItem[] | null, n: undefined as number | undefined }))
+    const by = new Map<string, PhotoItem[]>()
+    for (const p of items) (by.get(utcMonth(p)) ?? by.set(utcMonth(p), []).get(utcMonth(p))!).push(p)
+    return months.map((x) => ({ key: x.m, items: done.has(x.m) ? (by.get(x.m) ?? []) : null, n: x.n as number | undefined }))
+  }, [scrub, items, months, done])
+  const rowH = (width - TILE_GAP * (ZOOMS[zoom] - 1)) / ZOOMS[zoom] + TILE_GAP
+  const boxes = useMemo(() => monthLayout(months, ZOOMS[zoom], rowH, HEAD_H), [months, zoom, rowH])
+
+  // Months of a fetched run of the newest-first list are done, except the one the page cut off.
+  function finished(run: PhotoItem[], exhausted: boolean, n: Map<string, number>) {
+    const per = new Map<string, number>()
+    for (const p of run) per.set(utcMonth(p), (per.get(utcMonth(p)) ?? 0) + 1)
+    const cut = run.length ? utcMonth(run[run.length - 1]) : null
+    return [...per].filter(([m, k]) => exhausted || m !== cut || k >= (n.get(m) ?? 0)).map(([m]) => m)
+  }
+
+  async function loadMonth(m: string) {
+    if (fetching.current.has(m)) return
+    fetching.current.add(m)
+    try {
+      const got: PhotoItem[] = []
+      let next: string | null = null
+      for (let q = `before=${m}`; ; q = `cursor=${encodeURIComponent(next!)}`) {
+        const res = await fetch(`${base}?limit=1000&${q}`)
+        if (!res.ok) throw new Error()
+        const page: Page = await res.json()
+        got.push(...page.items)
+        next = page.nextCursor
+        if (!next || got.filter((p) => utcMonth(p) === m).length >= (counts.get(m) ?? 0)) break
+      }
+      setItems((have) => [...have, ...got.filter((p) => !have.some((h) => h.id === p.id))].sort(newest))
+      setDone((d) => new Set([...d, m, ...finished(got, next === null, counts)]))
+    } catch {
+      // The next scroll or jump tries again.
+    } finally {
+      fetching.current.delete(m)
+    }
+  }
+
+  useEffect(() => {
+    if (group || person) return
+    void fetch("/api/v1/photos/months")
+      .then((r) => (r.ok ? (r.json() as Promise<PhotoMonthsResponse>) : null))
+      .then((r) => {
+        if (!r) return
+        setMonths(r.months)
+        setDone(new Set(finished(first.items, !first.nextCursor, new Map(r.months.map((x) => [x.m, x.n])))))
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group, person, first])
+
+  // Months not loaded yet load as they near the screen.
+  useEffect(() => {
+    if (!scrub) return
+    const io = new IntersectionObserver(
+      (es) => es.forEach((e) => e.isIntersecting && void loadMonth((e.target as HTMLElement).dataset.m!)),
+      { rootMargin: "600px 0px" }
+    )
+    root.current?.querySelectorAll("[data-pending]").forEach((n) => io.observe(n))
+    return () => io.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrub, done, months, zoom])
+
+  // The width for the placeholders' estimate; which month is at the top, and the rail showing while scrolling.
+  useEffect(() => {
+    const node = root.current
+    if (!node) return
+    const ro = new ResizeObserver(() => setWidth(node.clientWidth))
+    ro.observe(node)
+    let raf = 0
+    let timer: ReturnType<typeof setTimeout>
+    const onScroll = () => {
+      setScrolling(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => setScrolling(false), 1200)
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => {
+        const top = [...node.querySelectorAll<HTMLElement>("[data-m]")].find((n) => n.getBoundingClientRect().bottom > 120)
+        setCurrent(top?.dataset.m ?? null)
+      })
+    }
+    document.addEventListener("scroll", onScroll, true)
+    return () => {
+      ro.disconnect()
+      document.removeEventListener("scroll", onScroll, true)
+      clearTimeout(timer)
+      cancelAnimationFrame(raf)
+    }
+  }, [])
+
+  const jump = (m: string) => {
+    void loadMonth(m)
+    root.current?.querySelector(`[data-m="${m}"]`)?.scrollIntoView({ block: "start" })
+  }
 
   async function more() {
     if (!cursor || loading) return
@@ -164,6 +279,12 @@ export function PhotosTimeline({
     setItems(page.items)
     setCursor(page.nextCursor)
     setTotal(page.total)
+    const m = await fetch("/api/v1/photos/months")
+    if (!group && !person && m.ok) {
+      const { months } = (await m.json()) as PhotoMonthsResponse
+      setMonths(months)
+      setDone(new Set(finished(page.items, !page.nextCursor, new Map(months.map((x) => [x.m, x.n])))))
+    }
   }
 
   // Faces belong to photos, not the other way round: look up this person's face in each picked photo.
@@ -194,7 +315,7 @@ export function PhotosTimeline({
   }
 
   return (
-    <div className="flex min-h-[calc(100svh-10rem)] flex-col gap-4">
+    <div ref={root} className="flex min-h-[calc(100svh-10rem)] flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {person ? (
           <PersonHeader person={person} shown={total} />
@@ -283,12 +404,24 @@ export function PhotosTimeline({
           </div>
         </div>
       ) : (
-        groups.map((g, gi) => {
-          const before = groups.slice(0, gi).reduce((n, x) => n + x.items.length, 0)
+        sections.map((g, gi) => {
+          if (!g.items)
+            return (
+              <div
+                key={g.key}
+                data-m={g.key}
+                data-pending
+                aria-busy
+                style={{ height: boxes[gi]?.height }}
+              >
+                <h2 className="py-2 text-sm font-medium text-muted-foreground">{monthTitle(g.key, new Date(0), g.n)}</h2>
+              </div>
+            )
+          const before = sections.slice(0, gi).reduce((n, x) => n + (x.items?.length ?? 0), 0)
           return (
-            <section key={`${g.key}-${gi}`} aria-label={monthTitle(g.key)}>
+            <section key={`${g.key}-${gi}`} data-m={scrub ? g.key : undefined} aria-label={monthTitle(g.key)}>
               <h2 className="sticky top-0 z-10 bg-background/90 py-2 text-sm font-medium backdrop-blur">
-                {monthTitle(g.key)}
+                {scrub ? monthTitle(g.key, new Date(0), g.n) : monthTitle(g.key)}
               </h2>
               <ul
                 className="grid gap-1"
@@ -359,7 +492,8 @@ export function PhotosTimeline({
         })
       )}
 
-      {cursor && (
+      {scrub && <PhotosRail months={months} current={current ?? months[0].m} scrolling={scrolling} onJump={jump} />}
+      {cursor && !scrub && (
         <div className="flex justify-center py-4">
           <Button variant="outline" onClick={more} disabled={loading}>
             {loading ? "Loading…" : failed ? "Couldn't load. Try again" : "Load more"}

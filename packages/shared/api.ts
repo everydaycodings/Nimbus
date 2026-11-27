@@ -885,6 +885,9 @@ export type PhotoItem = Item & {
 /** `GET /photos?limit=&cursor=&partner=`: newest taken first. `total` counts every page. */
 export type PhotosResponse = { items: PhotoItem[]; total: number; nextCursor: string | null }
 
+/** `GET /photos/months?partner=`: photos per month ("2019-03", UTC), newest first. `GET /photos?before=2019-03` starts a page at the end of that month. */
+export type PhotoMonthsResponse = { months: { m: string; n: number }[] }
+
 // ---- Transfer (Phase 13b) ----
 
 /** A draft (still being filled) never appears in lists. */
