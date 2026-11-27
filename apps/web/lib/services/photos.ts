@@ -2,7 +2,7 @@
 // GPS is the owner's alone: it only comes out of places(), for the viewer's own photos.
 import "server-only"
 
-import { and, eq, gte, isNotNull, lte, sql } from "drizzle-orm"
+import { and, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm"
 import { isSmartGroup } from "@nimbus/shared/smart-groups"
 import type {
   MemoriesResponse,
@@ -13,7 +13,7 @@ import type {
 
 import { accessOne } from "@/lib/access"
 import { db } from "@/lib/db"
-import { fileVersions, memoryHides, nodes } from "@/lib/db/schema"
+import { fileVersions, geoPlaces, memoryHides, nodes } from "@/lib/db/schema"
 import { UUID, ownMedia, photoItems, photoWhen } from "@/lib/files"
 import { personMemories } from "@/lib/services/people"
 import type { Me } from "@/lib/session"
@@ -53,6 +53,29 @@ export async function memories(me: Me, date?: string): Promise<MemoriesResponse>
     let g = years.find((x) => x.year === y)
     if (!g) years.push((g = { year: y, yearsAgo: year - y, items: [] }))
     g.items.push(it)
+  }
+  // The year's most common city titles it: "Ooty, 2023".
+  const ids = years.flatMap((y) => y.items.map((i) => i.id))
+  if (ids.length) {
+    const city = new Map(
+      (
+        await db
+          .select({ id: nodes.id, name: geoPlaces.name })
+          .from(nodes)
+          .innerJoin(fileVersions, eq(fileVersions.id, nodes.currentVersionId))
+          .innerJoin(geoPlaces, eq(geoPlaces.id, fileVersions.placeId))
+          .where(inArray(nodes.id, ids))
+      ).map((r) => [r.id, r.name])
+    )
+    for (const y of years) {
+      const n = new Map<string, number>()
+      for (const i of y.items) {
+        const c = city.get(i.id)
+        if (c) n.set(c, (n.get(c) ?? 0) + 1)
+      }
+      const top = [...n].sort((a, b) => b[1] - a[1])[0]
+      if (top) y.place = top[0]
+    }
   }
   return { date: today, years, people: await personMemories(me, today, years.map((y) => y.year)) }
 }

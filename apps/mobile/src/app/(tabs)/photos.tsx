@@ -1,6 +1,6 @@
 import { type MonthCount, monthAt, monthLayout, monthTitle } from "@nimbus/shared/photos"
 import { router } from "expo-router"
-import { GridFour, Slideshow, SlidersHorizontal, SquaresFour } from "phosphor-react-native"
+import { CheckSquare, GridFour, MapPin, Slideshow, SlidersHorizontal, SquaresFour, Star } from "phosphor-react-native"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FlatList, RefreshControl, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import { Gesture, GestureDetector } from "react-native-gesture-handler"
@@ -9,11 +9,13 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-nativ
 import { MemoriesStrip, STRIP_H } from "@/components/memories-strip"
 import { PEOPLE_H, PeopleRow } from "@/components/people-ui"
 import { PhotoChips } from "@/components/photo-chips"
+import { RatingFilterSheet, ShiftSheet } from "@/components/photo-meta-ui"
 import { PhotoSettings } from "@/components/photo-settings"
 import { usePhotoSheet } from "@/components/photo-sheets"
 import { GAP, PhotoTile } from "@/components/photo-grid"
 import { Bar, Button, IconButton, Spinner, Text } from "@/components/ui"
 import { useApi } from "@/lib/files"
+import { pickLocation, usePhotoMeta } from "@/lib/photo-meta"
 import { photoRows, type PhotoRow } from "@/lib/photo-rows"
 import { localDate, useMemories, usePhotoMonths, usePhotos } from "@/lib/photos"
 import { useAi, usePeople } from "@/lib/people"
@@ -112,9 +114,16 @@ function FastScroller({ height, total, scrollY, rows, layout, months, onJump }: 
 export default function Photos() {
   const { account, id } = useApi()
   const [prefs, setPrefs] = usePrefs(id)
-  const photos = usePhotos()
+  // Rating filter / best-rated sort (mine only) and picking photos to change their date or place.
+  const [filter, setFilter] = useState({ min: 0, byRating: false })
+  const filtered = filter.min > 0 || filter.byRating
+  const [rating, setRating] = useState(false)
+  const [picked, setPicked] = useState<Set<string> | null>(null)
+  const [shifting, setShifting] = useState(false)
+  const applyMeta = usePhotoMeta()
+  const photos = usePhotos(filter)
   const months = usePhotoMonths().data
-  const counts = useMemo(() => (months && months.length >= 2 ? new Map(months.map((x) => [x.m, x.n])) : undefined), [months])
+  const counts = useMemo(() => (!filtered && months && months.length >= 2 ? new Map(months.map((x) => [x.m, x.n])) : undefined), [months, filtered])
   const sheets = usePhotoSheet()
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [refreshing, setRefreshing] = useState(false)
@@ -133,12 +142,12 @@ export default function Photos() {
   const people = usePeople(false, ai.faces && ai.facesOn)
   const named = people.data?.people.filter((p) => p.name) ?? []
   const cards = years.length > 0 || withPeople.length > 0
-  const leadH = (cards ? STRIP_H : 0) + (named.length ? PEOPLE_H : 0)
+  const leadH = filtered ? 0 : (cards ? STRIP_H : 0) + (named.length ? PEOPLE_H : 0)
   // The On this day strip and the People row are the list's first row, so the fast scroller's offsets still add up.
   const rows = useMemo<ListRow[]>(() => {
-    const body = photoRows(photos.items, perRow, new Date(), counts)
-    return leadH ? [{ type: "lead", key: "lead", month: "" }, ...body] : body
-  }, [photos.items, perRow, leadH, counts])
+    const body = photoRows(photos.items, perRow, new Date(), counts, filter.byRating)
+    return leadH && !filtered ? [{ type: "lead", key: "lead", month: "" }, ...body] : body
+  }, [photos.items, perRow, leadH, counts, filter.byRating, filtered])
   const layout = useMemo(
     () =>
       rows.reduce<{ length: number; offset: number }[]>((all, r) => {
@@ -197,9 +206,11 @@ export default function Photos() {
             </Text>
           )}
         </View>
+        <IconButton icon={Star} label={filtered ? "Rating filter, on" : "Rating filter"} color={filtered ? c.brand : c.foreground} onPress={() => setRating(true)} />
         <IconButton icon={SlidersHorizontal} label="Photo settings" onPress={() => setSettings(true)} />
         {photos.items.length > 0 && (
           <>
+            <IconButton icon={CheckSquare} label={picked ? "Cancel selecting" : "Select photos"} color={picked ? c.brand : c.foreground} onPress={() => setPicked(picked ? null : new Set())} />
             <IconButton icon={level === 0 ? SquaresFour : GridFour} label={`Grid size, ${perRow} per row. Change`} onPress={() => setPrefs({ photoColumns: LEVELS[(level + 1) % LEVELS.length] })} />
             <IconButton icon={Slideshow} label="Slideshow" onPress={() => router.push({ pathname: "/slideshow", params: { source: "photos" } })} />
           </>
@@ -207,6 +218,12 @@ export default function Photos() {
       </Bar>
       <PhotoChips />
       {settings && <PhotoSettings onClose={() => setSettings(false)} />}
+      {rating && <RatingFilterSheet min={filter.min} byRating={filter.byRating} onChange={setFilter} onClose={() => setRating(false)} />}
+      {shifting && picked && <ShiftSheet count={picked.size} onClose={() => setShifting(false)} onSave={async (m) => {
+        const ok = await applyMeta([...picked], { shiftMinutes: m })
+        if (ok) setPicked(null)
+        return ok
+      }} />}
       {sheets.element}
     </>
   )
@@ -272,12 +289,35 @@ export default function Photos() {
                 ) : (
                   <View style={{ flexDirection: "row", gap: GAP, marginBottom: GAP, height: size }}>
                     {r.items.map((p, i) => (
-                      <PhotoTile key={p.id} photo={p} size={size} account={account} onPress={() => open(r.start + i)} onLongPress={() => sheets.show(p)} />
+                      <PhotoTile
+                        key={p.id}
+                        photo={p}
+                        size={size}
+                        account={account}
+                        selected={picked ? picked.has(p.id) : undefined}
+                        onPress={() =>
+                          picked
+                            ? setPicked((have) => {
+                                const next = new Set(have)
+                                if (!next.delete(p.id)) next.add(p.id)
+                                return next
+                              })
+                            : open(r.start + i)
+                        }
+                        onLongPress={() => (picked ? undefined : sheets.show(p))}
+                      />
                     ))}
                   </View>
                 )
               }
             />
+          )}
+          {picked && (
+            <View style={{ position: "absolute", left: 12, right: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: radius.pill, backgroundColor: c.muted, borderWidth: 1, borderColor: c.border }}>
+              <Text variant="label" style={{ flex: 1, paddingLeft: 8, fontVariant: ["tabular-nums"] }}>{picked.size ? `${picked.size} selected` : "Pick photos"}</Text>
+              <Button variant="outlined" label="Adjust date" disabled={!picked.size || [...picked].some((id) => photos.items.find((p) => p.id === id)?.fromPartner)} onPress={() => setShifting(true)} />
+              <Button variant="outlined" label="Set location" icon={<MapPin size={18} color={c.foreground} />} disabled={!picked.size || [...picked].some((id) => photos.items.find((p) => p.id === id)?.fromPartner)} onPress={() => pickLocation([...picked])} />
+            </View>
           )}
           {total > box.h * 2 && <FastScroller height={box.h} total={total} scrollY={scrollY} rows={rows} layout={layout} months={counts ? months! : []} onJump={(y) => list.current?.scrollToOffset({ offset: y, animated: false })} />}
         </View>

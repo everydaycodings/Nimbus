@@ -3,14 +3,14 @@
 import { ImageIcon, PlusIcon, UsersIcon } from "@phosphor-icons/react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
-import { createAlbum } from "@/app/(app)/photo-actions"
+import { createAlbum, getTrips } from "@/app/(app)/photo-actions"
 import { NameDialog } from "@/components/album-dialogs"
 import { PhotoChips } from "@/components/photos-timeline"
 import { Thumb } from "@/components/thumb"
 import { Button } from "@/components/ui/button"
-import type { Album } from "@nimbus/shared/api"
+import type { Album, TripSuggestion } from "@nimbus/shared/api"
 
 function Cover({ a }: { a: Album }) {
   return (
@@ -58,6 +58,56 @@ function Section({ title, albums }: { title: string; albums: Album[] }) {
   )
 }
 
+const tripName = (t: TripSuggestion) =>
+  `${t.city}, ${new Date(t.from).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}`
+const tripDates = (t: TripSuggestion) => {
+  const f = (iso: string, y: boolean) => new Date(iso).toLocaleDateString("en-US", { day: "numeric", month: "short", ...(y && { year: "numeric" }), timeZone: "UTC" })
+  return `${f(t.from, false)} – ${f(t.to, true)}`
+}
+
+// Runs of photos in one city away from home, offered as albums. One that already has an album of that name is left out.
+function Suggested({ albums }: { albums: Album[] }) {
+  const router = useRouter()
+  const [trips, setTrips] = useState<TripSuggestion[]>([])
+  const [busy, setBusy] = useState<string | null>(null)
+  useEffect(() => {
+    getTrips().then(setTrips, () => {})
+  }, [])
+  const have = new Set(albums.map((a) => a.name))
+  const shown = trips.filter((t) => !have.has(tripName(t)))
+  if (!shown.length) return null
+  return (
+    <section aria-label="Suggested albums" className="flex flex-col gap-3">
+      <h2 className="text-sm font-medium text-muted-foreground">Suggested</h2>
+      <ul className="flex gap-3 overflow-x-auto pb-1">
+        {shown.map((t) => (
+          <li key={t.from + t.city} className="flex w-60 shrink-0 flex-col gap-2 rounded-xl border p-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{t.city}</p>
+              <p className="truncate text-xs text-muted-foreground tabular-nums">
+                {t.ids.length} photos · {tripDates(t)}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy !== null}
+              onClick={async () => {
+                setBusy(t.from + t.city)
+                const res = await createAlbum(tripName(t), t.ids)
+                setBusy(null)
+                if (res.id) router.push(`/photos/albums/${res.id}`)
+              }}
+            >
+              {busy === t.from + t.city ? "Creating…" : "Create album"}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 // Albums I made, and albums shared with me.
 export function AlbumsGrid({ albums, mapOn }: { albums: Album[]; mapOn: boolean }) {
   const router = useRouter()
@@ -88,6 +138,7 @@ export function AlbumsGrid({ albums, mapOn }: { albums: Album[]; mapOn: boolean 
           </div>
         </div>
       )}
+      <Suggested albums={mine} />
       {mine.length > 0 && <Section title="Yours" albums={mine} />}
       {theirs.length > 0 && <Section title="Shared with you" albums={theirs} />}
       <NameDialog

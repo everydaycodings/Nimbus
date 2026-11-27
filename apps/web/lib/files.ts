@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -333,9 +334,12 @@ export async function photoItems(
   viewer: string,
   cond: SQL | undefined,
   limit: number,
-  cursor?: string
+  cursor?: string,
+  // Best rated first (then newest); paged by offset, since the (time, id) cursor no longer fits.
+  byRating = false
 ) {
-  const c = parsePhotoCursor(cursor)
+  const c = byRating ? null : parsePhotoCursor(cursor)
+  const offset = byRating ? Number(cursor) || 0 : 0
   const rows = await db
     .select({
       ...cols(viewer),
@@ -354,8 +358,9 @@ export async function photoItems(
           : undefined
       )
     )
-    .orderBy(desc(photoWhen), desc(nodes.id))
+    .orderBy(...(byRating ? [sql`${fileVersions.rating} desc nulls last`] : []), desc(photoWhen), desc(nodes.id))
     .limit(limit + 1)
+    .offset(offset)
   const [{ total }] = await db
     .select({ total: sql<number>`count(*)`.mapWith(Number) })
     .from(nodes)
@@ -378,7 +383,7 @@ export async function photoItems(
     items: page,
     total,
     nextCursor:
-      rows.length > limit && last ? photoCursor(last.takenAt, last.id) : null,
+      rows.length > limit && last ? (byRating ? String(offset + limit) : photoCursor(last.takenAt, last.id)) : null,
   }
 }
 
@@ -403,9 +408,17 @@ export async function listPhotos(
   viewer: string,
   limit: number,
   cursor?: string,
-  partners = true
+  partners = true,
+  // Mine only: at least this many stars, a place (geo_places id), best rated first.
+  filter: { minRating?: number; place?: number; byRating?: boolean } = {}
 ) {
-  const r = await photoItems(viewer, photoWhere(viewer, partners), limit, cursor)
+  const mine = filter.minRating || filter.place || filter.byRating
+  const cond = and(
+    mine ? ownMedia(viewer) : photoWhere(viewer, partners),
+    filter.minRating ? gte(fileVersions.rating, filter.minRating) : undefined,
+    filter.place ? eq(fileVersions.placeId, filter.place) : undefined
+  )
+  const r = await photoItems(viewer, cond, limit, cursor, filter.byRating)
   return {
     ...r,
     items: r.items.map((i) => (i.owner ? { ...i, fromPartner: true } : i)),
@@ -560,9 +573,15 @@ export async function searchItems(
         case when ${inText} and c.tsv @@ q.tq then 0.4 + ts_rank(c.tsv, q.tq) end as text_score,
         case when ${inSpeech} and sp.tsv @@ q.tq and sp.version_id = n.current_version_id
           then 0.35 + ts_rank(sp.tsv, q.tq) end as speech_score,
-        case when ${inComments} then 0.3 + cm.score end as comment_score, cm.body as comment_body
+        case when ${inComments} then 0.3 + cm.score end as comment_score, cm.body as comment_body,
+        -- A photo's place name or description (the place comes from its GPS, so only the owner's search sees it).
+        case when ${inName} and n.owner_id = ${viewer} and length(q.s) > 1 and (strpos(lower(gp.name), q.s) > 0
+          or strpos(lower(gp.admin1), q.s) > 0 or strpos(lower(gp.country), q.s) > 0
+          or to_tsvector('simple', coalesce(cv.description, '')) @@ q.tq) then 1.5 end as place_score
       from nodes n
       cross join q
+      left join file_versions cv on cv.id = n.current_version_id
+      left join geo_places gp on gp.id = cv.place_id
       left join node_content c
         on c.node_id = n.id and c.version_id = n.current_version_id
       left join node_speech sp on sp.node_id = n.id
@@ -586,11 +605,11 @@ export async function searchItems(
             and ${docWhere.length ? sql.join(docWhere, sql` and `) : sql`true`}))
     ), top as (
       select * from scored
-      where name_score is not null or text_score is not null or speech_score is not null or comment_score is not null
-      order by greatest(name_score, text_score, speech_score, comment_score) desc
+      where name_score is not null or text_score is not null or speech_score is not null or comment_score is not null or place_score is not null
+      order by greatest(name_score, text_score, speech_score, comment_score, place_score) desc
       limit ${limit}
     )
-    select top.id, top.name_score is not null as by_name,
+    select top.id, (top.name_score is not null or top.place_score is not null) as by_name,
       case
         when top.owner_id = ${viewer} then coalesce(p.name, 'My files')
         when exists (select 1 from shares
@@ -611,7 +630,7 @@ export async function searchItems(
     left join nodes p on p.id = top.parent_id
     left join node_content c on c.node_id = top.id
     left join node_speech sp on sp.node_id = top.id
-    order by greatest(top.name_score, top.text_score, top.speech_score, top.comment_score) desc`)
+    order by greatest(top.name_score, top.text_score, top.speech_score, top.comment_score, top.place_score) desc`)
   // Look-alike pictures and named people come after the text matches.
   const extra =
     q && (inPicture || all) && (picture === "always" || found.length < 5)

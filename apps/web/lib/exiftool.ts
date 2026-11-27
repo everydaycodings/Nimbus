@@ -2,6 +2,8 @@
 // No `@/` imports: the worker (scripts/derive.ts) and the app (lib/image-preview.ts) both use it. Needs exiftool in the image.
 import { spawn, type ChildProcess } from "node:child_process"
 
+import { parseOffset } from "@nimbus/shared/photo-meta"
+
 import { nice } from "./nice.ts"
 
 const READY = Buffer.from("{ready}\n")
@@ -72,10 +74,10 @@ export function parseMeta(json: string) {
   const w = Number(m.ImageWidth ?? m.ExifImageWidth) || null
   const h = Number(m.ImageHeight ?? m.ExifImageHeight) || null
   const turned = Number(m.Orientation) >= 5
-  return { taken, gps, width: turned ? h : w, height: turned ? w : h }
+  return { taken, offset: parseOffset(String(m.OffsetTimeOriginal ?? "")), gps, width: turned ? h : w, height: turned ? w : h }
 }
 
 export async function rawMeta(file: string) {
-  const out = await exiftool(["-j", "-n", "-m", "-DateTimeOriginal", "-CreateDate", "-GPSLatitude", "-GPSLongitude", "-ImageWidth", "-ImageHeight", "-ExifImageWidth", "-ExifImageHeight", "-Orientation", file])
+  const out = await exiftool(["-j", "-n", "-m", "-DateTimeOriginal", "-OffsetTimeOriginal", "-CreateDate", "-GPSLatitude", "-GPSLongitude", "-ImageWidth", "-ImageHeight", "-ExifImageWidth", "-ExifImageHeight", "-Orientation", file])
   return parseMeta(out.toString())
 }

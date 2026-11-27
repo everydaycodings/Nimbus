@@ -10,13 +10,17 @@ import { useApi } from "./files"
 // Every photo and video of mine, newest taken first. The pages load one after another in the
 // background, so the grid, the fast scroller and the slideshow all see the whole library.
 // Not saved to disk like the file lists: it is thumbnails of everything, and needs the server anyway.
-export function usePhotos() {
+// `filter`: at least `min` stars, and/or best rated first (mine only; the server then pages by offset).
+export type PhotoFilter = { min: number; byRating: boolean }
+export function usePhotos(filter?: PhotoFilter) {
   const api = useApi()
+  const on = filter && (filter.min > 0 || filter.byRating)
+  const extra = on ? `${filter.min ? `&minRating=${filter.min}` : ""}${filter.byRating ? "&sort=rating" : ""}` : ""
   const query = useInfiniteQuery({
-    queryKey: [api.id, "photos"],
+    queryKey: on ? [api.id, "photos", "filtered", filter.min, filter.byRating] : [api.id, "photos"],
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: PhotosResponse) => last.nextCursor ?? undefined,
-    queryFn: ({ pageParam }) => api.get<PhotosResponse>(`/photos?limit=500${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`),
+    queryFn: ({ pageParam }) => api.get<PhotosResponse>(`/photos?limit=500${extra}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`),
   })
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query
   useEffect(() => {

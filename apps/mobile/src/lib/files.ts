@@ -267,6 +267,8 @@ export type FileSheet =
   | { kind: "vault"; items: Item[] }
   | { kind: "album"; items: Item[] }
   | { kind: "person"; item: Item }
+  | { kind: "date"; item: Item; takenAt: string | null; tzOffset: number | null }
+  | { kind: "shift"; items: Item[] }
   | { kind: "new"; parentId: string | null }
   | { kind: "filter"; filter: "type" | "modified" | "size" | "tag" | "found" }
   | { kind: "sort" }

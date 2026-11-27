@@ -1,0 +1,38 @@
+// Writes date, location, rating and description onto a version with the source rule: a value from a lower source
+// (exif < xmp < sidecar < user, see @nimbus/shared/photo-meta) never replaces one from a higher source, and a missing
+// value never blanks an existing one. No `@/` imports: the worker, the upload finish route and the photos API all call it.
+// `sql` is a postgres.js client (the worker's, or `db.$client` in the app).
+import type postgres from "postgres"
+import type { MetaSource } from "@nimbus/shared/photo-meta"
+
+export type PhotoMeta = {
+  takenAt?: Date | null
+  tzOffset?: number | null
+  lat?: number | null
+  lng?: number | null
+  rating?: number | null
+  description?: string | null
+}
+
+// Rank of a source in SQL, matching mayOverwrite: a null source is below all of them.
+const RANKS = ["exif", "xmp", "sidecar", "user"]
+
+export async function applyMeta(sql: postgres.Sql, versionId: string, meta: PhotoMeta, source: MetaSource) {
+  const rank = sql`array_position(${RANKS}::text[], ${source}::text)`
+  const may = (col: string) => sql`coalesce(array_position(${RANKS}::text[], ${sql(col)}), 0) <= ${rank}`
+  const taken = meta.takenAt ?? null
+  const gps = meta.lat != null && meta.lng != null
+  const rating = meta.rating != null && meta.rating >= 1 && meta.rating <= 5 ? meta.rating : null
+  await sql`update file_versions set
+    taken_at = case when ${taken}::timestamptz is not null and ${may("date_source")} then ${taken}::timestamptz else taken_at end,
+    tz_offset = case when ${taken}::timestamptz is not null and ${may("date_source")} then ${meta.tzOffset ?? null}::int else tz_offset end,
+    date_source = case when ${taken}::timestamptz is not null and ${may("date_source")} then ${source} else date_source end,
+    lat = case when ${gps} and ${may("gps_source")} then ${meta.lat ?? null}::double precision else lat end,
+    lng = case when ${gps} and ${may("gps_source")} then ${meta.lng ?? null}::double precision else lng end,
+    place_id = case when ${gps} and ${may("gps_source")} then null else place_id end,
+    gps_source = case when ${gps} and ${may("gps_source")} then ${source} else gps_source end,
+    rating = case when ${rating}::int is not null and ${may("rating_source")} then ${rating}::smallint else rating end,
+    rating_source = case when ${rating}::int is not null and ${may("rating_source")} then ${source} else rating_source end,
+    description = coalesce(description, ${meta.description ?? null})
+    where id = ${versionId}`
+}

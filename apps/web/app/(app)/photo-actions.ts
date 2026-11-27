@@ -6,12 +6,15 @@ import type {
   NewMemoryHide,
   PartnerInvite,
   PartnerPatch,
+  PhotoMetaRequest,
 } from "@nimbus/shared/api"
 
 import * as albums from "@/lib/services/albums"
 import * as partners from "@/lib/services/partners"
+import * as photoMeta from "@/lib/services/photo-meta"
 import * as photos from "@/lib/services/photos"
 import { requireMember } from "@/lib/session"
+import { getSettings } from "@/lib/signup"
 
 // The web's twin of /api/v1/photos/*, /albums/* and /partner (the same services).
 
@@ -29,6 +32,25 @@ export async function hideFromMemories(input: NewMemoryHide) {
 
 export async function showInMemories(id: string) {
   return photos.removeHide(await requireMember(), id)
+}
+
+// Date, zone, location or rating of my own photos (PATCH /photos/meta).
+export async function setPhotoMeta(req: PhotoMetaRequest) {
+  return photoMeta.updatePhotoMeta(await requireMember(), req)
+}
+
+export async function getMapStyle() {
+  await requireMember()
+  const s = await getSettings()
+  return s.mapEnabled ? s.mapStyleUrl : null
+}
+
+export async function getCities() {
+  return photoMeta.placeCities(await requireMember())
+}
+
+export async function getTrips() {
+  return photoMeta.suggestedTrips(await requireMember())
 }
 
 export async function getPlaces(bbox?: string) {

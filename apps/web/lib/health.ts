@@ -10,7 +10,7 @@ import { KIND_LABEL } from "@/lib/backup-rules"
 import { testDest } from "@/lib/backup/dest"
 import { backupStatus } from "@/lib/backup/status"
 import { db } from "@/lib/db"
-import { healthChecks, user } from "@/lib/db/schema"
+import { geoPlaces, healthChecks, user } from "@/lib/db/schema"
 import { appUrl, canSend, getEmailConfig } from "@/lib/email"
 import {
   DEFAULT_SLOW_MS,
@@ -168,6 +168,8 @@ const PROBES: Record<Service, (s: Settings) => Promise<Found>> = {
       `${k.ocrBacklog ?? 0} waiting to be read`,
       k.ocrFailed ? `${k.ocrFailed} couldn't be read` : null,
       k.lastError ? `last error: ${k.lastError}` : null,
+      // Photos can't be named by place until the worker has downloaded the list once.
+      (await db.$count(geoPlaces)) ? null : "place names not loaded (the worker needs internet once; see Admin, Photos)",
     ].filter(Boolean)
     return {
       detail: `Last sweep ${ago(new Date(k.at).toISOString(), Date.now())}. ${extra.join(", ")}.`,

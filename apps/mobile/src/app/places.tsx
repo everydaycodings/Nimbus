@@ -1,8 +1,9 @@
 import type { PhotoItem, PlacesItemsResponse } from "@nimbus/shared/api"
 import { router } from "expo-router"
-import { ArrowLeft } from "phosphor-react-native"
+import { ArrowLeft, CaretDown, CaretUp, List, MapTrifold } from "phosphor-react-native"
+import { Image } from "expo-image"
 import { useMemo, useRef, useState } from "react"
-import { View, useWindowDimensions } from "react-native"
+import { Pressable, ScrollView, View, useWindowDimensions } from "react-native"
 
 import { GAP, PhotoTile } from "@/components/photo-grid"
 import { Sheet } from "@/components/sheet"
@@ -12,7 +13,8 @@ import { errorText } from "@/lib/api"
 import { useApi, useInstance } from "@/lib/files"
 import { loadMaps, mapsAvailable } from "@/lib/maps"
 import { boxOf, boxQuery, pad, startView } from "@/lib/places-rules"
-import { usePlaces } from "@/lib/photos"
+import { thumbSource, usePlaces } from "@/lib/photos"
+import { useCities } from "@/lib/photo-meta"
 import { openPreview } from "@/lib/preview-session"
 import { c } from "@/lib/theme"
 
@@ -41,6 +43,75 @@ function PlaceSheet({ result, onClose }: { result: Result; onClose: () => void }
         ))}
       </View>
     </Sheet>
+  )
+}
+
+// My photos by country, then city, with a cover each; a city opens its photos like a tapped pin does.
+function Cities() {
+  const api = useApi()
+  const snack = useSnack()
+  const cities = useCities(true)
+  const [open, setOpen] = useState<string | null | undefined>(undefined)
+  const [result, setResult] = useState<Result | null>(null)
+  if (cities.isPending) return <Spinner />
+  if (cities.isError) return <Text color={c.mutedForeground} style={{ padding: 16 }}>{cities.error.message}</Text>
+  const countries = cities.data ?? []
+  if (!countries.length)
+    return (
+      <View style={{ padding: 24, gap: 8 }}>
+        <Text variant="titleSmall">No place names yet</Text>
+        <Text variant="bodySmall" color={c.mutedForeground}>Photos with a location get a city name in the background, so give it a few minutes.</Text>
+      </View>
+    )
+  const shown = open === undefined ? countries[0].cc : open
+  return (
+    <>
+      <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+        {countries.map((k) => (
+          <View key={k.cc}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: shown === k.cc }}
+              accessibilityLabel={`${k.country}, ${k.count} photos`}
+              android_ripple={{ color: c.ripple }}
+              onPress={() => setOpen(shown === k.cc ? null : k.cc)}
+              style={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20 }}
+            >
+              <Text variant="titleSmall" style={{ flex: 1 }} numberOfLines={1}>{k.country}</Text>
+              <Text variant="caption" color={c.mutedForeground} style={{ fontVariant: ["tabular-nums"] }}>{k.count.toLocaleString()}</Text>
+              {shown === k.cc ? <CaretUp size={16} color={c.mutedForeground} /> : <CaretDown size={16} color={c.mutedForeground} />}
+            </Pressable>
+            {shown === k.cc &&
+              k.cities.map((city) => (
+                <Pressable
+                  key={city.placeId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${city.city}${city.admin1 ? `, ${city.admin1}` : ""}, ${city.count} photos`}
+                  android_ripple={{ color: c.ripple }}
+                  onPress={async () => {
+                    try {
+                      setResult(await api.get<Result>(`/photos?place=${city.placeId}&limit=200`))
+                    } catch (e) {
+                      snack({ text: errorText(e), error: true })
+                    }
+                  }}
+                  style={{ minHeight: 64, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 8 }}
+                >
+                  <View style={{ width: 48, height: 48, borderRadius: 8, overflow: "hidden", backgroundColor: c.card }}>
+                    {city.cover.thumb && <Image source={thumbSource(api.account, city.cover)} style={{ width: 48, height: 48 }} contentFit="cover" cachePolicy="memory-disk" accessibilityIgnoresInvertColors />}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1}>{city.city}</Text>
+                    {city.admin1 && <Text variant="caption" color={c.mutedForeground} numberOfLines={1}>{city.admin1}</Text>}
+                  </View>
+                  <Text variant="caption" color={c.mutedForeground} style={{ fontVariant: ["tabular-nums"] }}>{city.count.toLocaleString()}</Text>
+                </Pressable>
+              ))}
+          </View>
+        ))}
+      </ScrollView>
+      {result && <PlaceSheet result={result} onClose={() => setResult(null)} />}
+    </>
   )
 }
 
@@ -140,13 +211,16 @@ function PlacesMap() {
 }
 
 export default function Places() {
+  // The map needs the full app; the city list works anywhere.
+  const [list, setList] = useState(!mapsAvailable)
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <Bar>
         <IconButton icon={ArrowLeft} label="Back" onPress={() => router.back()} />
         <Text variant="title" numberOfLines={1} accessibilityRole="header" style={{ flex: 1 }}>Places</Text>
+        {mapsAvailable && <IconButton icon={list ? MapTrifold : List} label={list ? "Show the map" : "Show cities"} onPress={() => setList(!list)} />}
       </Bar>
-      {mapsAvailable ? <PlacesMap /> : <Text color={c.mutedForeground} style={{ padding: 16 }}>The map needs the full Nimbus app. It isn&apos;t in Expo Go.</Text>}
+      {list || !mapsAvailable ? <Cities /> : <PlacesMap />}
     </View>
   )
 }

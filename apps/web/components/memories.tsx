@@ -139,7 +139,7 @@ export function MemoriesStrip() {
       (r) => {
         setWithPeople(Boolean(r.people?.length))
         setCards([
-          ...r.years.map((y) => ({ key: `year-${y.year}`, title: ago(y.yearsAgo), sub: String(y.year), items: y.items })),
+          ...r.years.map((y) => ({ key: `year-${y.year}`, title: y.place ? `${y.place}, ${y.year}` : ago(y.yearsAgo), sub: y.place ? ago(y.yearsAgo) : String(y.year), items: y.items })),
           ...(r.people ?? []).map((m) => ({
             key: `person-${m.personId}-${m.year}`,
             title: `With ${m.name}`,

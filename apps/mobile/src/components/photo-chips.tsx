@@ -7,7 +7,6 @@ import { Pressable, ScrollView, View } from "react-native"
 import { PersonFace } from "@/components/people-ui"
 import { Text } from "@/components/ui"
 import { useInstance } from "@/lib/files"
-import { mapsAvailable } from "@/lib/maps"
 import { useAi, usePeople } from "@/lib/people"
 import { c, radius } from "@/lib/theme"
 
@@ -35,7 +34,7 @@ function Chip({ label, icon: I, leading, onPress }: { label: string; icon?: Icon
 // Albums, People, Places and the smart groups. Places needs the native map and the admin's say-so; People the admin's face grouping switch.
 export function PhotoChips() {
   const instance = useInstance()
-  const places = mapsAvailable && instance.data?.map?.enabled === true
+  const places = instance.data?.map?.enabled === true
   const ai = useAi()
   const people = usePeople(false, ai.faces && ai.facesOn)
   const named = (people.data?.people ?? []).filter((p) => p.name).slice(0, 5)

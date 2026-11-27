@@ -77,7 +77,7 @@ nothing to return answers `200 {}`.
 | GET | `/files` | `ListQuery` | `ListResponse` (My files root + shortcuts) |
 | GET | `/folders/{id}` | `ListQuery` | `FolderResponse` (adds `folder`, `path` breadcrumbs) |
 | GET | `/recent` | `ListQuery` | `ListResponse` |
-| GET | `/photos` | `?limit=` (1-1000, 500), `?cursor=`, `?partner=0` | `PhotosResponse` (my images and videos plus my partner's, marked `fromPartner` with `owner` their name, unless they're hidden or `partner=0`; not Vault or trashed, newest `takenAt` first) |
+| GET | `/photos` | `?limit=` (1-1000, 500), `?cursor=`, `?partner=0`, `?minRating=1-5`, `?place=<placeId>`, `?sort=rating` (the last three: my own photos only; best rated first pages by offset, so `nextCursor` is a number) | `PhotosResponse` (my images and videos plus my partner's, marked `fromPartner` with `owner` their name, unless they're hidden or `partner=0`; not Vault or trashed, newest `takenAt` first) |
 | GET | `/starred` | `ListQuery` | `ListResponse` |
 | GET | `/shared` | `?by=me` for shared-by-me, `ListQuery` | `ListResponse` |
 | GET | `/trash` | `ListQuery` | `TrashResponse` (adds `retentionDays`) |
@@ -138,6 +138,9 @@ nothing to return answers `200 {}`.
 | POST | `/photos/hides` | `NewMemoryHide`: `kind` photo/day/folder, `nodeId` or `day` ("MM-DD") | `{id}` |
 | DELETE | `/photos/hides/{id}` | | `{}` |
 | GET | `/photos/places` | `?bbox=west,south,east,north`; `?items=1` for the photos inside the box (200 newest) | `PlacesResponse` or `PlacesItemsResponse` (my own photos' locations only) |
+| GET | `/photos/places/cities` | | `CitiesResponse` (my photos by country, then city, with counts and a cover; photos of one city: `GET /photos?place=<placeId>`) |
+| GET | `/photos/trips` | | `TripsResponse` (runs of 15+ photos in one city away from home within 14 days; `ids` go to `POST /albums`) |
+| PATCH | `/photos/meta` | `PhotoMetaRequest`: `ids`, `takenAt` or `shiftMinutes`, `tzOffset`, `lat` + `lng` or `clearLocation`, `rating` (0 clears) | `PhotoMetaResponse` (my own photos only; the edit wins over EXIF, .xmp and sidecars) |
 | GET | `/photos/smart/{group}` | group: `screenshots`, `documents`, `receipts`, `videos`; `?limit=`, `?cursor=` | `PhotosResponse` (404 for another group) |
 | GET | `/albums` | | `AlbumsResponse` (mine and shared with me) |
 | POST | `/albums` | `NewAlbum` (`nodeIds`: my own photos to start with) | `{id}` |

@@ -1,5 +1,6 @@
 import type { Item, PhotoItem, Role, SystemKind, Tag, Version } from "@nimbus/shared/api"
 import { OFFICE_EXT, TYPE_KEYS, formatBytes, previewKind, typeKeyOf } from "@nimbus/shared/file-rules"
+import { offsetLabel, placeLabel } from "@nimbus/shared/photo-meta"
 import { useQuery } from "@tanstack/react-query"
 import { router } from "expo-router"
 import * as ImagePicker from "expo-image-picker"
@@ -67,11 +68,13 @@ import { Sheet, SheetDivider, SheetRow, useDismiss } from "@/components/sheet"
 import { useSnack } from "@/components/snackbar"
 import { PeopleFound } from "@/components/people-found"
 import { TextFound } from "@/components/text-found"
+import { EditDateSheet, ShiftSheet, Stars } from "@/components/photo-meta-ui"
 import { Transcript } from "@/components/transcript"
 import { TagDialog } from "@/components/tag-dialog"
 import { VaultPickSheet, canVault } from "@/components/vault-sheets"
 import { canEditPhoto } from "@/lib/photo-edit-rules"
 import { useAi } from "@/lib/people"
+import { pickLocation, usePhotoMeta } from "@/lib/photo-meta"
 import { sendWithTransfer, useSent } from "@/lib/sent"
 import { useUploader } from "@/components/uploader"
 import { Button, Text } from "@/components/ui"
@@ -216,6 +219,10 @@ function SheetFor(props: Props & { sheet: FileSheet; ask: (d: Dialog) => void })
       return <AlbumPickSheet nodeIds={sheet.items.map((i) => i.id)} onClose={onClose} />
     case "person":
       return <AddToPersonSheet item={sheet.item} onClose={onClose} />
+    case "date":
+      return <DateSheet item={sheet.item} takenAt={sheet.takenAt} tzOffset={sheet.tzOffset} onClose={onClose} />
+    case "shift":
+      return <ShiftSheetFor items={sheet.items} onClose={onClose} />
     case "new":
       return <NewSheet {...props} parentId={sheet.parentId} onClose={onClose} />
     case "filter":
@@ -676,6 +683,58 @@ function WhoHasAccess({ item, fallback }: { item: Item; fallback: ReactNode }) {
   )
 }
 
+// Edit date and time of one photo, or move the dates of several.
+function DateSheet({ item, takenAt, tzOffset, onClose }: { item: Item; takenAt: string | null; tzOffset: number | null; onClose: () => void }) {
+  const apply = usePhotoMeta()
+  return <EditDateSheet takenAt={takenAt} tzOffset={tzOffset} onClose={onClose} onSave={(v) => apply([item.id], v)} />
+}
+
+function ShiftSheetFor({ items, onClose }: { items: Item[]; onClose: () => void }) {
+  const apply = usePhotoMeta()
+  return <ShiftSheet count={items.length} onClose={onClose} onSave={(m) => apply(items.map((i) => i.id), { shiftMinutes: m })} />
+}
+
+// A photo's own date, place, rating and description (owner only: the server leaves them out for anyone else).
+function PhotoMetaRows({ item, onChange }: { item: Item; onChange: (s: FileSheet | null) => void }) {
+  const photo = useDetails(item.id).data?.details.photo
+  const apply = usePhotoMeta()
+  const [rating, setRating] = useState<number | null | undefined>(undefined)
+  if (!photo) return null
+  const shown = rating === undefined ? photo.rating : rating
+  const where = photo.place ? placeLabel(photo.place) : photo.lat !== null && photo.lng !== null ? `${photo.lat.toFixed(4)}, ${photo.lng.toFixed(4)}` : "No location"
+  const taken = photo.takenAt ? new Date(photo.takenAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) : "Unknown"
+  return (
+    <>
+      <DetailLink caption="Taken" label={`Taken ${taken}. Edit`} onPress={() => onChange({ kind: "date", item, takenAt: photo.takenAt, tzOffset: photo.tzOffset })}>
+        <Text>{taken}{photo.tzOffset !== null && <Text color={mute}> UTC{offsetLabel(photo.tzOffset)}</Text>}</Text>
+      </DetailLink>
+      <DetailLink
+        caption="Place"
+        label={`Place ${where}. Edit`}
+        onPress={() => pickLocation([item.id], photo.lat !== null && photo.lng !== null ? { lat: photo.lat, lng: photo.lng } : null)}
+      >
+        <Text>{where}</Text>
+      </DetailLink>
+      <View style={{ minHeight: 48, paddingHorizontal: 20, paddingVertical: 8, gap: 2 }}>
+        <Text variant="caption" color={mute}>Rating</Text>
+        <Stars
+          value={shown}
+          onChange={async (n) => {
+            setRating(n || null)
+            if (!(await apply([item.id], { rating: n }))) setRating(undefined)
+          }}
+        />
+      </View>
+      {photo.description ? (
+        <View style={{ minHeight: 48, paddingHorizontal: 20, paddingVertical: 8, gap: 2 }}>
+          <Text variant="caption" color={mute}>Description</Text>
+          <Text>{photo.description}</Text>
+        </View>
+      ) : null}
+    </>
+  )
+}
+
 function DetailsSheet({ item, role, trash, tags, onChange, onClose, ask }: Props & { item: Item; onClose: () => void; ask: (d: Dialog) => void }) {
   const offline = useOfflineActions()
   const isKept = offline.snap.covered.has(item.id)
@@ -738,6 +797,7 @@ function DetailsSheet({ item, role, trash, tags, onChange, onClose, ask }: Props
       )}
     >
       {rows.map(([name, v]) => row(name, v))}
+      {!trash && item.kind === "file" && editable([item], role) && ["image", "video"].includes(typeKeyOf("file", item.mime, item.name)) && <PhotoMetaRows item={item} onChange={onChange} />}
       {!trash && !item.shortcut && (
         <SwitchRow
           label="Available offline"
