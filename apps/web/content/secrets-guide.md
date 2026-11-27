@@ -53,22 +53,22 @@ It installs to `/usr/local/bin` when that's writable, otherwise `~/.local/bin` (
 Node CLI, as a package (puts `nimbus` on your PATH):
 
 ```bash
-npm install -g https://nimbus.example.com/api/v1/secrets/cli/download/nimbus-cli.tgz
+npm install -g https://nimbus.example.com/cli/download/nimbus-cli.tgz
 nimbus --help
 ```
 
 Or as one file, nothing installed:
 
 ```bash
-curl -fsSL -o nimbus.mjs https://nimbus.example.com/api/v1/secrets/cli/download/nimbus.mjs
+curl -fsSL -o nimbus.mjs https://nimbus.example.com/cli/download/nimbus.mjs
 node nimbus.mjs whoami
 ```
 
-Go binary: your server hands out builds for Linux, macOS and Windows (amd64 and arm64) at `/api/v1/secrets/cli/download/nimbus-<os>-<arch>`. The page in the app lists the ones it has. No sign-in is needed to download.
+Go binary: your server hands out builds for Linux, macOS and Windows (amd64 and arm64) at `/cli/download/nimbus-<os>-<arch>`. The page in the app lists the ones it has. No sign-in is needed to download.
 
 ```bash
 curl -fsSL -o /usr/local/bin/nimbus \
-  https://nimbus.example.com/api/v1/secrets/cli/download/nimbus-linux-amd64
+  https://nimbus.example.com/cli/download/nimbus-linux-amd64
 chmod +x /usr/local/bin/nimbus
 nimbus version
 ```
@@ -518,7 +518,7 @@ The Go binary is one static file, so it fits any image:
 
 ```dockerfile
 FROM node:22-alpine
-ADD https://nimbus.example.com/api/v1/secrets/cli/download/nimbus-linux-amd64 /usr/local/bin/nimbus
+ADD https://nimbus.example.com/cli/download/nimbus-linux-amd64 /usr/local/bin/nimbus
 RUN chmod +x /usr/local/bin/nimbus
 WORKDIR /app
 COPY . .
@@ -540,7 +540,7 @@ services:
       NIMBUS_ENV: production
 ```
 
-`nimbus run` forwards `SIGTERM`, so `docker stop` works. The values exist only in that process's environment. Use the `arm64` build on ARM hosts. On an image that already has Node, `npm install -g https://nimbus.example.com/api/v1/secrets/cli/download/nimbus-cli.tgz` works too, and `nimbus.sh` needs only `bash`, `curl` and `jq` (`apk add bash curl jq`).
+`nimbus run` forwards `SIGTERM`, so `docker stop` works. The values exist only in that process's environment. Use the `arm64` build on ARM hosts. On an image that already has Node, `npm install -g https://nimbus.example.com/cli/download/nimbus-cli.tgz` works too, and `nimbus.sh` needs only `bash`, `curl` and `jq` (`apk add bash curl jq`).
 
 ### A shared .env written by the agent
 
@@ -712,7 +712,7 @@ Build a tiny image that holds the `nimbus` binary:
 
 ```dockerfile
 FROM alpine:3.20
-ADD https://nimbus.example.com/api/v1/secrets/cli/download/nimbus-linux-amd64 /usr/local/bin/nimbus
+ADD https://nimbus.example.com/cli/download/nimbus-linux-amd64 /usr/local/bin/nimbus
 RUN chmod +x /usr/local/bin/nimbus
 USER 65534
 ENTRYPOINT ["nimbus"]

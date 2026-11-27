@@ -6,7 +6,7 @@ import { installPs1, installSh } from "./cli-install.ts"
 test("installers carry the server address and the right download path", () => {
   const sh = installSh("https://cloud.example.com/")
   assert.match(sh, /SERVER='https:\/\/cloud\.example\.com'/)
-  assert.match(sh, /\/api\/v1\/secrets\/cli\/download\/nimbus-\$os-\$arch"/)
+  assert.match(sh, /\/cli\/download\/nimbus-\$os-\$arch"/)
   const ps = installPs1("http://192.168.0.5:3000")
   assert.match(ps, /\$server = 'http:\/\/192\.168\.0\.5:3000'/)
   assert.match(ps, /nimbus-windows-\$arch\.exe/)

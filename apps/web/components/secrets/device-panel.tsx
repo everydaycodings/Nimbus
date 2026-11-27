@@ -81,7 +81,7 @@ export function Downloads({ binaries }: { binaries: Bin[] }) {
       {binaries.map((b) => (
         <li key={b.name}>
           <a
-            href={`/api/v1/secrets/cli/download/${b.name}`}
+            href={`/cli/download/${b.name}`}
             className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm no-underline hover:bg-muted/50"
           >
             <DownloadSimpleIcon className="size-4 shrink-0" />

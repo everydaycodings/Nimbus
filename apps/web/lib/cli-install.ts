@@ -33,7 +33,7 @@ if [ -z "$dir" ]; then
 fi
 mkdir -p "$dir"
 
-url="$SERVER/api/v1/secrets/cli/download/nimbus-$os-$arch"
+url="$SERVER/cli/download/nimbus-$os-$arch"
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 echo "Downloading nimbus for $os-$arch from $SERVER"
@@ -68,7 +68,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'Programs\\nimbus'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'nimbus.exe'
 Write-Host "Downloading nimbus for windows-$arch from $server"
-Invoke-WebRequest -UseBasicParsing -Uri "$server/api/v1/secrets/cli/download/nimbus-windows-$arch.exe" -OutFile $exe
+Invoke-WebRequest -UseBasicParsing -Uri "$server/cli/download/nimbus-windows-$arch.exe" -OutFile $exe
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (-not (($userPath -split ';') -contains $dir)) {
   [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $dir), 'User')

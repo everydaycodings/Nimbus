@@ -64,12 +64,13 @@ function Install({ server }: { server: string }) {
   const rows = [
     { os: "Linux and macOS", cmd: `curl -fsSL ${server}/cli/install.sh | sh` },
     { os: "Windows (PowerShell)", cmd: `irm ${server}/cli/install.ps1 | iex` },
+    { os: "Any system with Node 20+", cmd: `npm install -g ${server}/cli/download/nimbus-cli.tgz` },
   ]
   return (
     <section className="flex flex-col gap-2" aria-labelledby="install-title">
       <h2 id="install-title" className="text-base font-semibold">Install</h2>
       <p className="text-sm text-pretty text-muted-foreground">
-        Paste one line in a terminal. It downloads the right build from this server and puts <code>nimbus</code> on your PATH. Run it again to update.
+        Paste one line in a terminal. It downloads from this server and puts <code>nimbus</code> on your PATH. Run it again to update. The same <code>nimbus</code> does everything: your files, Secrets and the container registry.
       </p>
       <div className="flex flex-col gap-2">
         {rows.map((r) => (
