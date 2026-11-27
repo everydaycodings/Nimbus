@@ -139,7 +139,7 @@ export default async function MoreToolsAdminPage() {
           <input type="checkbox" id="cleanupToolEnabled" name="cleanupToolEnabled" defaultChecked={s.cleanupToolEnabled} className={CHECK} />
         </SettingRow>
       </SettingsForm>
-      <SettingsForm action={setConvertTool} title="Media converter" description="Members convert, compress and trim video, audio and images. The worker runs ffmpeg, so heavy use takes CPU from everything else. To use the graphics card, see Hardware acceleration under Text in images.">
+      <SettingsForm action={setConvertTool} title="Media converter" description="Members convert, compress and trim video, audio and images. The worker runs ffmpeg, so heavy use takes CPU from everything else. To use the graphics card, see Hardware acceleration under Media processing.">
         <SettingRow
           id="convert-enabled"
           label="Allow the media converter"

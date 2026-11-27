@@ -130,7 +130,7 @@ export default async function AiPage() {
       <SettingsForm
         action={setMlSpeech}
         title="Speech search"
-        description={`Whisper writes down what is said in videos and audio (the first ${s.ocrVideoMaxMin} minutes, set under Text in images), skips files with no speech, and adds captions and a transcript. ${state("speech", s.mlSpeech)}`}
+        description={`Whisper writes down what is said in videos and audio (the first ${s.ocrVideoMaxMin} minutes, set under Media processing), skips files with no speech, and adds captions and a transcript. ${state("speech", s.mlSpeech)}`}
       >
         <SettingRow
           id="ml-speech"

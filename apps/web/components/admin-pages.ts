@@ -115,7 +115,7 @@ export const ADMIN_GROUPS: { title: string; pages: AdminPage[] }[] = [
       { href: "/admin/system/s3", label: "S3 API", icon: CubeIcon },
       { href: "/admin/system/registry", label: "Container registry", icon: PackageIcon },
       { href: "/admin/system/more-tools", label: "More tools", icon: SquaresFourIcon },
-      { href: "/admin/system/ocr", label: "Text in images", icon: ScanIcon },
+      { href: "/admin/system/ocr", label: "Media processing", icon: ScanIcon },
       { href: "/admin/system/ai", label: "AI features", icon: SparkleIcon },
       { href: "/admin/system/photos", label: "Photos map", icon: MapTrifoldIcon },
       { href: "/admin/system/documents", label: "Documents", icon: FilesIcon },

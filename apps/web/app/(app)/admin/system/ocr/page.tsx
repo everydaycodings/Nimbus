@@ -25,7 +25,7 @@ import {
   setVideoCopies,
 } from "../../actions"
 
-export const metadata = { title: "Text in images · Admin · Nimbus" }
+export const metadata = { title: "Media processing · Admin · Nimbus" }
 
 export default async function OcrPage() {
   const s = await getSettings()
@@ -36,8 +36,8 @@ export default async function OcrPage() {
 
   return (
     <AdminPage
-      title="Text in images"
-      description="The worker reads the words in photos, scanned PDF pages and video frames, so search finds them and opens at the right place. Nothing is read in anyone's browser."
+      title="Media processing"
+      description="What the worker does with new files: reads the words in photos, scanned PDF pages and video frames so search finds them, draws thumbnails, makes smaller video copies, and which graphics card it may use. Nothing runs in anyone's browser."
     >
       <SettingsForm action={setOcrMode}>
         <SettingRow
