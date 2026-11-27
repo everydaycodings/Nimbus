@@ -5,17 +5,18 @@ import decode from "heic-decode"
 import sharp from "sharp"
 
 import { PREVIEW_PX, RAW_EXT, embeddedJpeg, previewKey } from "./playback-rules.ts"
+import { rawPreview } from "./raw-preview.ts"
 import { getStream, headSize, presignGet, putObject } from "./s3.ts"
 
 const MAX = 150 * 1024 ** 2
 
-async function toJpeg(bytes: Uint8Array, name: string) {
+export async function toJpeg(bytes: Uint8Array, name: string) {
   let input: ReturnType<typeof sharp>
   if (/\.hei[cf]$/i.test(name)) {
     const img = await decode({ buffer: bytes as unknown as ArrayBufferLike })
     input = sharp(Buffer.from(img.data.buffer), { raw: { width: img.width, height: img.height, channels: 4 } })
   } else if (RAW_EXT.test(name)) {
-    const jpg = embeddedJpeg(bytes)
+    const jpg = (await rawPreview(bytes, name).catch(() => null)) ?? embeddedJpeg(bytes)
     if (!jpg) throw new Error("No preview inside that RAW file.")
     input = sharp(jpg).rotate()
   } else input = sharp(bytes, { limitInputPixels: 200_000_000 }).rotate()

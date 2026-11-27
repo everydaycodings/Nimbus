@@ -246,6 +246,54 @@ if confirm "Run the browser service for Website archive?" "$default"; then
   BROWSER=y
 fi
 
+bold "Hardware video encoding (optional)"
+echo "The worker can encode video copies and conversions on a graphics card instead of the CPU."
+echo "This only gives the worker the device; you pick the encoder in Admin → System → Text in images,"
+echo "where a Test button tries it. Skip it if you have no GPU, or want to pass it through yourself."
+HW_MARK="# nimbus-hwaccel: written by setup.sh"
+HW_RENDER=""
+[ -e /dev/dri/renderD128 ] && HW_RENDER=y
+HW_NVIDIA=""
+command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 && HW_NVIDIA=y
+HW_DRI=n
+HW_NV=n
+if [ -n "$HW_RENDER" ]; then
+  default=n
+  grep -qs '/dev/dri' docker-compose.override.yml && default=y
+  confirm "Found /dev/dri (Intel or AMD). Give the worker VAAPI / Quick Sync?" "$default" && HW_DRI=y
+fi
+if [ -n "$HW_NVIDIA" ]; then
+  default=n
+  grep -qs 'driver: nvidia' docker-compose.override.yml && default=y
+  confirm "Found an NVIDIA GPU. Give the worker NVENC? (needs nvidia-container-toolkit)" "$default" && HW_NV=y
+fi
+if [ -e docker-compose.override.yml ] && ! grep -qs "^$HW_MARK" docker-compose.override.yml; then
+  if [ "$HW_DRI$HW_NV" != nn ]; then
+    warn "docker-compose.override.yml is yours, so it was left alone. Give the worker the device there."
+  fi
+elif [ "$HW_DRI$HW_NV" = nn ]; then
+  rm -f docker-compose.override.yml
+else
+  {
+    echo "$HW_MARK"
+    echo "services:"
+    echo "  worker:"
+    if [ "$HW_DRI" = y ]; then
+      echo "    devices: [\"/dev/dri:/dev/dri\"]"
+      echo "    group_add: [\"$(stat -c %g /dev/dri/renderD128)\"]"
+    fi
+    if [ "$HW_NV" = y ]; then
+      echo "    deploy:"
+      echo "      resources:"
+      echo "        reservations:"
+      echo "          devices:"
+      echo "            - driver: nvidia"
+      echo "              count: all"
+      echo "              capabilities: [gpu, video]"
+    fi
+  } >docker-compose.override.yml
+fi
+
 bold "S3-compatible API (optional)"
 echo "Lets aws cli, rclone, restic, Terraform and backup tools use your folders as S3 buckets,"
 echo "on its own subdomain (members make keys and buckets in Nimbus under S3 buckets)."

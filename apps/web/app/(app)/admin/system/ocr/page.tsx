@@ -6,6 +6,7 @@ import {
   resettable,
   sizeField,
 } from "@/components/admin/setting"
+import { HwTestButton } from "@/components/admin/hw-test-button"
 import { SubmitButton } from "@/components/submit-button"
 import { Input } from "@/components/ui/input"
 import { formatBytes } from "@/lib/file-rules"
@@ -16,6 +17,8 @@ import {
   deleteVideoCopies,
   rereadAll,
   setDerive,
+  setHwaccel,
+  testHwaccel,
   setOcrLangs,
   setOcrMode,
   setOcrVideoMax,
@@ -238,6 +241,35 @@ export default async function OcrPage() {
               <option value="MB">MB</option>
               <option value="GB">GB</option>
             </select>
+          </div>
+        </SettingRow>
+      </SettingsForm>
+      <SettingsForm
+        action={setHwaccel}
+        title="Hardware acceleration"
+        description="Encode video on a graphics card instead of the CPU, for data-saver copies and the media converter. If the card fails, the work falls back to the CPU on its own."
+        note={s.hwaccelError && <span className="text-destructive">Last hardware failure: <span className="font-mono text-xs whitespace-pre-wrap">{s.hwaccelError}</span></span>}
+      >
+        <SettingRow
+          id="hwaccel"
+          label="Hardware video encoding"
+          htmlFor="hwaccel"
+          hint="The worker needs the device: /dev/dri for VAAPI and QSV, an NVIDIA runtime for NVENC. setup.sh can add it. Pick one, press Test, then Save."
+          tip={{
+            does: "Encodes video on the graphics card instead of the CPU.",
+            affects: "Video copies and video conversions from now on. GIFs, audio and images stay on the CPU.",
+            default: "Off",
+          }}
+          reset={reset("hwaccel")}
+        >
+          <div className="grid gap-2">
+            <select id="hwaccel" name="hwaccel" defaultValue={s.hwaccel} className={SELECT}>
+              <option value="off">Off (CPU)</option>
+              <option value="vaapi">VAAPI (Intel, AMD)</option>
+              <option value="qsv">Quick Sync (Intel)</option>
+              <option value="nvenc">NVENC (NVIDIA)</option>
+            </select>
+            <HwTestButton action={testHwaccel} />
           </div>
         </SettingRow>
       </SettingsForm>

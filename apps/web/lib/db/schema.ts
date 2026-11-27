@@ -824,7 +824,11 @@ export const settings = pgTable(
     convertMaxBytes: bigint("convert_max_bytes", { mode: "number" }),
     convertMaxSeconds: integer("convert_max_seconds"),
     convertDailyMinutes: integer("convert_daily_minutes").notNull().default(0),
+    // Replaced by hwaccel below; kept so old rows and the migration still have it.
     convertHwaccel: text("convert_hwaccel").$type<"off" | "vaapi" | "nvenc">().notNull().default("off"),
+    // Instance-wide hardware video encoding (Admin → System): video copies, converter, thumbnails. hwaccelError: the last hardware failure (stderr tail), null when it works.
+    hwaccel: text("hwaccel").$type<"off" | "vaapi" | "nvenc" | "qsv">().notNull().default("off"),
+    hwaccelError: text("hwaccel_error"),
     // "Connect GitHub" OAuth app; the button shows only when both are set. Secret sealed by lib/crypto.
     githubOauthClientId: text("github_oauth_client_id"),
     githubOauthClientSecret: text("github_oauth_client_secret"),

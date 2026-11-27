@@ -10,10 +10,13 @@ import { join } from "node:path"
 import { Readable } from "node:stream"
 import { promisify } from "node:util"
 
+import { videoArgs, type Hw } from "../lib/convert/rules.ts"
 import { isJunk, previewKind, VIDEO } from "../lib/file-rules.ts"
+import { nice } from "../lib/nice.ts"
 import { copyHeight, renditionKey, renditionsToMake } from "../lib/playback-rules.ts"
 import { enqueueTranscode, transcodeQueue } from "../lib/redis.ts"
 import { presignGet, putStream } from "../lib/s3.ts"
+import { hwSetting, withHw } from "./hwaccel.ts"
 import { sql } from "./indexer.ts"
 
 const run = promisify(execFile)
@@ -43,17 +46,20 @@ async function probe(url: string) {
 }
 
 // One copy, written to `out`. Audio is optional (a silent video is fine); subtitles are dropped.
-export const encode = (url: string, height: number, out: string) =>
-  run(
-    "nice",
-    [
-      "-n", "19", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", url,
-      "-map", "0:v:0", "-map", "0:a:0?", "-vf", `scale=-2:${height}`,
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-sn", "-dn", "-movflags", "+faststart", out,
-    ],
+// On the admin's hardware encoder; if that fails, once more in software (scripts/hwaccel.ts).
+const encodeWith = (hw: Hw, url: string, height: number, out: string) => {
+  const v = videoArgs(hw, "h264", { crf: 24 })
+  return run(
+    ...nice("ffmpeg", [
+      "-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...v.pre, "-i", url,
+      "-map", "0:v:0", "-map", "0:a:0?", "-vf", [`scale=-2:${height}`, ...v.vf].join(","),
+      ...v.enc, "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-sn", "-dn", "-movflags", "+faststart", out,
+    ]),
     { timeout: 12 * HOURS }
   )
+}
+export const encode = async (url: string, height: number, out: string) =>
+  void (await withHw(await hwSetting(), (hw) => encodeWith(hw, url, height, out)))
 
 const mark = (nodeId: string, key: string, height: number, status: string, codec: string | null, file: string | null, size = 0) =>
   sql`insert into video_renditions (node_id, source_key, height, key, size, status, codec)

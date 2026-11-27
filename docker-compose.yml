@@ -143,6 +143,22 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
+  # Optional second worker for the heavy queues, so big libraries and video work can't slow the first one's
+  # emails, health checks and thumbnails. To use it: uncomment this, and set WORKER_QUEUES on the first worker to
+  # the other queues (derive,health,jobs,git-backup,registry-tools,archive,import,server-backup). Each queue
+  # must be on exactly one worker; the schedule (the `jobs` queue) stays on the first. If you gave the worker a
+  # GPU (docker-compose.override.yml), give this one the same device.
+  # worker-heavy:
+  #   <<: *nimbus
+  #   command: ["node", "scripts/worker.ts"]
+  #   environment:
+  #     <<: *nimbus-env
+  #     WORKER_QUEUES: library,scan,transcode,convert
+  #   volumes: [tessdata:/data/tessdata]
+  #   depends_on:
+  #     migrate: { condition: service_completed_successfully }
+  #     redis: { condition: service_healthy }
+
   # Self-hosted push (profile "push"). Put HTTPS in front of 127.0.0.1:3405 at
   # ntfy.${DOMAIN}; that address goes in the ntfy app on the phone.
   ntfy:

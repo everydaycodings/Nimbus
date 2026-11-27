@@ -52,7 +52,9 @@ FROM node:24-slim
 # libheif-examples: heif-convert, for the media converter's HEIC photos (sharp's build can't read them).
 # openssh-client: Server Backup pulls over ssh (ssh, ssh-keyscan).
 # git, git-lfs: Git Backup mirrors repos and browses snapshots; ca-certificates so git can verify https.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg git git-lfs ca-certificates libheif-examples openssh-client \
+# libimage-exiftool-perl, libraw-bin: camera RAW previews and dates (exiftool; dcraw_emu as the fallback).
+# ionice comes with util-linux, already in the base image; worker children run with nice and ionice.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg git git-lfs ca-certificates libheif-examples openssh-client libimage-exiftool-perl libraw-bin \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production

@@ -17,7 +17,8 @@ import {
 import { SubmitButton } from "@/components/submit-button"
 import { Input } from "@/components/ui/input"
 import { formatBytes } from "@/lib/file-rules"
-import { RANGES, healthOverview, type Range } from "@/lib/health"
+import { RANGES, healthOverview, queueBacklog, type Range } from "@/lib/health"
+import { backlogStuck, waitText } from "@/lib/health-rules"
 import {
   DEFAULT_SLOW_MS,
   INTERVALS,
@@ -52,11 +53,12 @@ export default async function HealthPage({
   searchParams: Promise<{ range?: string }>
 }) {
   const range: Range = (await searchParams).range === "7d" ? "7d" : "24h"
-  const [s, h, sweep, copies] = await Promise.all([
+  const [s, h, sweep, copies, backlog] = await Promise.all([
     getSettings(),
     healthOverview(range),
     lastSweep(),
     copyStats(),
+    queueBacklog().catch(() => []),
   ])
   const reset = resettable(s)
 
@@ -168,6 +170,43 @@ export default async function HealthPage({
       <HealthList services={h.services} from={h.from} to={h.to} range={range} />
 
       <ResourcesCard />
+
+      {backlog.length > 0 && (
+        <section aria-labelledby="queues-title" className={cn(FRAME, "grid max-w-3xl gap-3 px-5 py-4")}>
+          <div className="grid gap-0.5">
+            <h2 id="queues-title" className="text-sm font-semibold">
+              Background queues
+            </h2>
+            <p className="text-sm text-pretty text-muted-foreground">
+              Work the worker has lined up. A job that has waited more than 10 minutes means the worker is busy or not running.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm tabular-nums">
+              <thead>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th scope="col" className="pb-1.5 font-medium">Queue</th>
+                  <th scope="col" className="pb-1.5 text-right font-medium">Waiting</th>
+                  <th scope="col" className="pb-1.5 text-right font-medium">Running</th>
+                  <th scope="col" className="pb-1.5 text-right font-medium">Failed</th>
+                  <th scope="col" className="pb-1.5 text-right font-medium">Longest wait</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {backlog.map((q) => (
+                  <tr key={q.name}>
+                    <th scope="row" className="py-1.5 text-left font-normal">{q.label}</th>
+                    <td className="py-1.5 text-right">{q.waiting}</td>
+                    <td className="py-1.5 text-right">{q.active}</td>
+                    <td className={cn("py-1.5 text-right", q.failed > 0 && "text-destructive")}>{q.failed}</td>
+                    <td className={cn("py-1.5 text-right", backlogStuck(q) ? "text-warning" : "text-muted-foreground")}>{waitText(q.oldestMs)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section
         aria-labelledby="orphans-title"

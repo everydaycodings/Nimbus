@@ -8,11 +8,15 @@ export const DOC =
 export const IMAGE =
   /\.(jpe?g|png|gif|webp|avif|heic|heif|bmp|svg|tiff?|ico)$/i;
 export const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpe?g|3gp|ogv)$/i;
+// Camera RAW. Browsers can't show these, so the worker makes a JPEG preview (lib/raw-preview.ts); the Photos timeline counts them.
+export const RAW =
+  /\.(dng|cr2|cr3|nef|nrw|arw|srf|sr2|raf|orf|rw2|pef|srw|x3f|3fr|iiq|erf|kdc|mrw)$/i;
+export const isRaw = (name: string) => RAW.test(name);
 export const AUDIO = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|wma|aiff?)$/i;
 
 // Postgres regexes (`~*`) for the Photos timeline: a photo or video by name, or by mime type
 // when the name has no known extension, as `typeKeyOf` does it (.ts is video/mp2t but not a video).
-export const MEDIA_NAME_RE = `(${IMAGE.source})|(${VIDEO.source})`;
+export const MEDIA_NAME_RE = `(${IMAGE.source})|(${VIDEO.source})|(${RAW.source})`;
 export const MEDIA_MIME_RE = "^(image|video)/";
 export const NOT_MEDIA_NAME_RE = "\\.(ts|mts|m2ts)$";
 
@@ -62,7 +66,7 @@ export function previewKind(
   name: string,
 ): PreviewKind | null {
   const m = mimeOf(mime, name);
-  if (m.startsWith("image/")) return "image";
+  if (m.startsWith("image/") || RAW.test(name)) return "image";
   if (m.startsWith("video/")) return "video";
   if (m.startsWith("audio/")) return "audio";
   if (m === "application/pdf" || /\.pdf$/i.test(name)) return "pdf";
@@ -160,7 +164,7 @@ export function typeKeyOf(
   if (ARCHIVE.test(name)) return "archive";
   if (DOC.test(name)) return "doc";
   const m = mimeOf(mime, name);
-  if (m.startsWith("image/")) return "image";
+  if (m.startsWith("image/") || RAW.test(name)) return "image";
   if (m.startsWith("video/")) return "video";
   if (m.startsWith("audio/")) return "audio";
   if (m === "application/pdf") return "pdf";

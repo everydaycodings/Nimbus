@@ -24,13 +24,29 @@ import {
   statusOf,
   uptime,
   type Outcome,
+  type QueueBacklog,
   type Service,
   type Status,
 } from "@/lib/health-rules"
 import { notify } from "@/lib/notify"
 import { buildsHealth } from "@/lib/registry/builds"
 import { ml as mlClient, mlBase } from "@/lib/ml"
-import { DOCS_KEY, HEARTBEAT_KEY, INDEXER_KEY, ML_KEY, redis } from "@/lib/redis"
+import {
+  DOCS_KEY,
+  HEARTBEAT_KEY,
+  INDEXER_KEY,
+  ML_KEY,
+  archiveQueue,
+  convertQueue,
+  deriveQueue,
+  gitBackupQueue,
+  importQueue,
+  jobsQueue,
+  redis,
+  registryToolsQueue,
+  serverBackupQueue,
+  transcodeQueue,
+} from "@/lib/redis"
 import { BUCKET, deleteObject, getText, putObject } from "@/lib/s3"
 import { getSettings, type Settings } from "@/lib/signup"
 
@@ -439,4 +455,35 @@ export async function healthOverview(range: Range) {
     heartbeat: beat && new Date(beat).toISOString(),
     stale: isStale(s, beat),
   }
+}
+
+const QUEUES = [
+  { q: jobsQueue, label: "Background jobs" },
+  { q: deriveQueue, label: "Thumbnails and text" },
+  { q: transcodeQueue, label: "Video copies" },
+  { q: convertQueue, label: "Media converter" },
+  { q: gitBackupQueue, label: "Git Backup" },
+  { q: registryToolsQueue, label: "Registry tools" },
+  { q: archiveQueue, label: "Website archive" },
+  { q: importQueue, label: "Cloud import" },
+  { q: serverBackupQueue, label: "Server Backup" },
+]
+
+// Per queue: jobs waiting, running and failed, and how long the longest-waiting one has waited.
+// ponytail: delayed jobs aren't counted as waiting; prioritized ones are, aged by their own first entry.
+export async function queueBacklog(now = Date.now()): Promise<QueueBacklog[]> {
+  return Promise.all(
+    QUEUES.map(async ({ q, label }): Promise<QueueBacklog> => {
+      const c = await q.getJobCounts("waiting", "prioritized", "active", "failed")
+      const oldest = (await q.getJobs(["waiting", "prioritized"], 0, 0, true)).map((j) => j.timestamp)
+      return {
+        name: q.name,
+        label,
+        waiting: (c.waiting ?? 0) + (c.prioritized ?? 0),
+        active: c.active ?? 0,
+        failed: c.failed ?? 0,
+        oldestMs: oldest.length ? now - Math.min(...oldest) : null,
+      }
+    })
+  )
 }

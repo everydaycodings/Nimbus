@@ -39,6 +39,7 @@ import {
   type TagColor,
 } from "@/lib/db/schema"
 import { accessOne, accessTo, atLeast, type Access } from "@/lib/access"
+export { isRaw } from "@/lib/file-rules"
 import {
   JUNK,
   MEDIA_MIME_RE,
