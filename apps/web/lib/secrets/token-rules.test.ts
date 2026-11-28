@@ -44,10 +44,13 @@ test("client IP is the proxy's, not a forwarded-for the caller wrote", () => {
 })
 
 test("CLI scopes are what was asked and what the server can give", () => {
-  const both = { secrets: true, files: true }
+  const both = { secrets: true, files: true, buckets: true, registry: true }
+  const off = { secrets: false, files: true, buckets: false, registry: false }
   assert.deepEqual(grantScopes(["files", "secrets"], both), ["secrets", "files"])
-  assert.deepEqual(grantScopes(["files", "secrets"], { secrets: false, files: true }), ["files"])
-  assert.deepEqual(grantScopes(["secrets"], { secrets: false, files: true }), [])
+  assert.deepEqual(grantScopes(["files", "secrets"], off), ["files"])
+  assert.deepEqual(grantScopes(["secrets"], off), [])
+  assert.deepEqual(grantScopes(["registry", "buckets", "files"], both), ["files", "buckets", "registry"])
+  assert.deepEqual(grantScopes(["registry", "buckets", "files"], { ...off, registry: true }), ["files", "registry"])
   assert.deepEqual(grantScopes([], both), ["secrets"])
   assert.deepEqual(grantScopes(["files", "bogus"], both), ["files"])
 })

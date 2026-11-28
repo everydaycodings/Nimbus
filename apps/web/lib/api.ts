@@ -4,7 +4,9 @@ import { z } from "zod"
 import { overLimit } from "@/lib/cache"
 import { TYPE_KEYS, UUID, typeKeyOf } from "@/lib/file-rules"
 import { listTags, type Item } from "@/lib/files"
-import { cliFilesUser } from "@/lib/secrets/tokens"
+import type { CliScope } from "@/lib/secrets/token-rules"
+import { auditActor } from "@/lib/secrets/audit-ctx"
+import { cliScopeUser } from "@/lib/secrets/tokens"
 import { gateOf, getSession, type Me } from "@/lib/session"
 import { NOT_ALLOWED } from "@/lib/tree-ops"
 import { ipFrom } from "@/lib/client-ip"
@@ -54,17 +56,26 @@ export async function withMember(fn: (me: Me) => Promise<Response>) {
   return fn(me)
 }
 
-// withMember for the file routes the CLI uses: also takes a `nmu_` bearer holding the
-// `files` scope (lib/secrets/tokens.ts). Only routes that call this accept it.
-export async function withFiles(req: Request, fn: (me: Me) => Promise<Response>) {
+// withMember for the routes the CLI uses: also takes a `nmu_` bearer holding `scope`
+// (lib/secrets/tokens.ts). Only routes that call this accept it.
+export async function withScope(req: Request, scope: CliScope, fn: (me: Me) => Promise<Response>) {
   if (!/^Bearer\s+nmu_/i.test(req.headers.get("authorization") ?? "")) return withMember(fn)
-  const me = await cliFilesUser(req).catch(() => "limit" as const)
+  const me = await cliScopeUser(req, scope).catch(() => "limit" as const)
   if (me === "limit") return rateLimited()
-  if (!me) return fail(401, "signed-out", "That CLI sign-in is invalid, revoked or lacks file access. Run nimbus login again.")
+  // Files kept its old answer (CONTRACT.md); the newer powers say what to do about it.
+  if (!me || (me === "noscope" && scope === "files"))
+    return fail(401, "signed-out", "That CLI sign-in is invalid, revoked or lacks file access. Run nimbus login again.")
+  if (me === "noscope")
+    return fail(403, "no_scope", `This sign-in can't use ${SCOPE_NAME[scope]}. Run \`nimbus login\` again to allow Buckets and Registry.`)
   const m = me as unknown as Me
   if (await gateOf(m)) return fail(403, "gated", "Finish setting up your account first.")
-  return fn(m)
+  return auditActor.run({ id: m.id, name: m.name, email: m.email }, () => fn(m))
 }
+
+const SCOPE_NAME: Record<CliScope, string> = { files: "Files", secrets: "Secrets", buckets: "Buckets", registry: "Registry" }
+
+// The file routes: withScope for `files`.
+export const withFiles = (req: Request, fn: (me: Me) => Promise<Response>) => withScope(req, "files", fn)
 
 const rateLimited = () =>
   fail(429, "rate_limited", "Too many requests. Try again in a minute.")
@@ -84,6 +95,8 @@ export async function limitIp(name: string) {
 export const uuid = z.string().regex(UUID, "Not a valid id.")
 
 function check<S extends z.ZodType>(schema: S, raw: unknown) {
+  // Postgres refuses NUL in text, which would surface as a 500.
+  if (JSON.stringify(raw ?? null).includes("\\u0000")) return fail(400, "bad-request", "Text can't contain a NUL character.")
   const r = schema.safeParse(raw)
   if (r.success) return r.data as z.infer<S>
   const i = r.error.issues[0]

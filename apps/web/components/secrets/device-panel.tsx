@@ -63,9 +63,7 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
           <ul className="list-inside list-disc text-sm text-muted-foreground" aria-label="Access requested">
             {(device.scopes ?? ["secrets"]).map((s) => (
               <li key={s}>
-                {s === "files"
-                  ? "Your files: list, search, upload, download, move, trash and restore, share links and transfers, and delete from the trash for good (never your Vault)"
-                  : "Secrets, as you"}
+                {SCOPE_TEXT[s] ?? "Secrets, as you"}
               </li>
             ))}
           </ul>
@@ -87,6 +85,16 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
       )}
     </section>
   )
+}
+
+const SCOPE_TEXT: Record<string, string> = {
+  files:
+    "Your files: list, search, upload, download, move, trash and restore, share links and transfers, and delete from the trash for good (never your Vault)",
+  secrets: "Secrets, as you",
+  buckets:
+    "Your S3 buckets: create, rename and remove them, change their settings, make, rotate and revoke access keys, and see metrics and activity",
+  registry:
+    "Your container registry: repositories and tags, registry tokens (including for docker login), access, builds, scans, trash, cleanup and webhooks",
 }
 
 // The Node CLI and Go builds this server has.

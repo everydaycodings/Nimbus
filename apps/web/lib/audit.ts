@@ -7,7 +7,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { db } from "@/lib/db"
 import { auditEvents, settings, user } from "@/lib/db/schema"
 import { getSession } from "@/lib/session"
-import { auditScope } from "@/lib/secrets/audit-ctx"
+import { auditActor, auditScope } from "@/lib/secrets/audit-ctx"
 import { ipFrom } from "@/lib/client-ip"
 
 type Settings = typeof settings.$inferSelect
@@ -32,7 +32,7 @@ export async function audit(
   action: string,
   { targetId, detail, env }: { targetId?: string; detail?: string; env?: string } = {}
 ) {
-  const me = (await getSession())?.user
+  const me = auditActor.getStore() ?? (await getSession())?.user
   if (!me) return
   const [target] = targetId
     ? await db

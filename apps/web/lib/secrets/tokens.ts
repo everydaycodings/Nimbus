@@ -25,6 +25,7 @@ import { unlockPolicy } from "./unlock"
 import { formatCode, hashSecret, newCode, normalizeCode } from "@/lib/device-link-rules"
 import {
   CLI_PREFIX,
+  type CliScope,
   MACHINE_PREFIX,
   clientIp,
   hashToken,
@@ -350,7 +351,9 @@ export async function projectSlug(projectId: string) {
 
 // The member behind an `nmu_` bearer holding the `files` scope, for the file routes
 // (lib/api.ts withFiles); null for any other request. Same policy and rate limit as authenticate().
-export async function cliFilesUser(req: Request) {
+// The member behind a `nmu_` bearer that holds `scope`. null: no such live sign-in (or the CLI is off);
+// "noscope": a good sign-in made before this scope existed or without it, so `nimbus login` again.
+export async function cliScopeUser(req: Request, scope: CliScope) {
   const raw = req.headers.get("authorization")?.match(/^Bearer\s+(nmu_\S+)$/i)?.[1]
   if (!raw) return null
   const [t] = await db
@@ -358,11 +361,12 @@ export async function cliFilesUser(req: Request) {
     .from(secretCliTokens)
     .innerJoin(user, eq(user.id, secretCliTokens.userId))
     .where(eq(secretCliTokens.hash, hashToken(raw)))
-  if (!t || t.t.revokedAt || t.u.status !== "active" || !t.t.scopes.includes("files") || !(await tokenPolicy()).cli) {
+  if (!t || t.t.revokedAt || t.u.status !== "active" || !(await tokenPolicy()).cli) {
     await limitTokenIp(req, "badtoken", 30)
     return null
   }
   await limitTokenIp(req, `t:${t.t.id}`, 600)
+  if (!t.t.scopes.includes(scope)) return "noscope" as const
   await db.update(secretCliTokens).set({ lastUsedAt: new Date(), lastIp: clientIp(req) }).where(eq(secretCliTokens.id, t.t.id))
   return t.u
 }

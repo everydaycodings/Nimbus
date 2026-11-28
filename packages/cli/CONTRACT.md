@@ -122,7 +122,7 @@ Server push, one target per environment (`{base}` = `/projects/{project}/envs/{e
 - CLI (Node, Go): `nimbus webhooks [list] | add URL | remove ID | test ID` (a failed test exits 1) and `nimbus push list | set --host H --user U --path FILE [--port 22] [--key FILE | --key-id ID] [--command CMD] [--auto] | run | remove`, all with `--project` and `--env` (or `.nimbus.json`; `push list` needs only the project).
 
 ## Registry builds (`nimbus registry build`)
-Builds an image on the server (BuildKit) from a local folder and follows the log. Node, Go and the bash script all implement it. Authenticated with a registry push token (`NMCR…`, made under Registry), not the Secrets login: `--token` or `NIMBUS_REGISTRY_TOKEN`. The server is `--server`, `NIMBUS_SERVER` or the saved one.
+Builds an image on the server (BuildKit) from a local folder and follows the log. Node, Go and the bash script all implement it. Authenticated with a registry push token (`NMCR…`, made under Registry): `--token` or `NIMBUS_REGISTRY_TOKEN`; with neither, the saved `nimbus login` token is sent instead (needs the `registry` scope, exit 4 without it; the member acts with their whole reach, like New repository on the web). The server is `--server`, `NIMBUS_SERVER` or the saved one.
 `nimbus registry build DIR -t NAMESPACE/REPO[:TAG] [-t …] [-f Dockerfile] [--platform linux/amd64[,linux/arm64]] [--build-arg K=V]` (all repeatable except `-f`). Every `-t` names the same repository; a missing tag is `latest`. The folder is packed as a tar.gz honouring `.dockerignore` (patterns relative to DIR; `*`, `?`, `**`, `!` re-includes; the last match wins; `Dockerfile` and `.dockerignore` are always sent), streamed, 2 GB at most. Exit 0 when the build succeeded, 1 when it failed, was cancelled or stopped (the reason is printed), 2 usage, 4 no token or unauthorized.
 - `POST /api/v1/registry/builds?repo=ns/name&tag=1.0&tag=latest&platform=linux/arm64&arg=K%3DV&file=Dockerfile`, `Authorization: Bearer NMCR…`, body: the tar.gz (`application/gzip`, chunked) -> `200 {"id": "<uuid>"}`. The repository is created on the first build when the namespace is the caller's. `400` bad tags, platform or arguments, builds off on this server, or a folder over 2 GB (the message says which), `401` bad token, `403` the token can't push to that repository, `503` the registry isn't turned on.
 - `GET /api/v1/registry/builds/{id}/events[?from=N]`, same bearer -> Server-Sent Events. `event: line` `{"seq": 12, "text": "#5 …"}` (`id:` is the seq; a reconnect with `Last-Event-ID` or `?from=` continues after it), `event: status` `{"status": "queued|waiting|running|success|failed|cancelled|stopped", "reason": "…"|null}` whenever it changes (`waiting` carries "Waiting: server busy (RAM 92%, limit 80%)"; a build the guard stopped carries "Stopped to protect the server: …"), and `event: end` `{}` after the final status. Secret values never appear in the log.
@@ -316,6 +316,257 @@ WantedBy=default.target
 - Service: the systemd unit is always under `~/.config/systemd/user/`; `uninstall` when not installed prints `not installed` (exit 0).
 - Watch: events of either kind that arrive during a run (its own writes included) start one more run after it, so nothing is missed (that run is normally quiet); a folder made during a run is watched too; Ctrl-C acts as SIGTERM (exit 0); the SSE stream times out after 90 s of silence (the server pings every 25 s); reconnect backoff 1 to 60 s; 401 exits 4; other errors print and the loop goes on.
 - `registry build` always sends `Dockerfile`, `.dockerignore` and the `-f` file; the first log connection has no `?from=`, reconnects send `?from=SEQ` and `Last-Event-ID`; it gives up after 20 reconnects.
+
+## Batch 3: Buckets, Registry, whoami, help (2026-11-29)
+Shared rules for every command in this batch (all three clients, same bytes):
+- **Sign-in.** `nimbus login` asks for `["files", "secrets", "buckets", "registry"]` and prints `Access: …` with what was granted, as before. The server grants `buckets` while the S3 API is set up and on (`S3API_DOMAIN` + admin switch) and `registry` while the registry is set up and on. Approval screen lines: see `components/secrets/device-panel.tsx`.
+- **Scope errors.** Routes for these commands use `withScope(req, "buckets" | "registry", …)` (`apps/web/lib/api.ts`). A sign-in without the scope gets `403 {"error":"no_scope","message":"This sign-in can't use Buckets. Run `nimbus login` again to allow Buckets and Registry."}` (the flat files-API error shape `{error, message}`, which every route in this batch uses). The CLI prints the message to stderr and exits 4. Missing or bad token: 401, exit 4. The member's feature off (S3 or registry disabled for them, or off on the server): `403 forbidden` with the reason, exit 1.
+- **Bearer.** Every route under `/api/v1/buckets/**` and the new `/api/v1/registry/**` routes take `Authorization: Bearer nmu_…` (and the web session). `registry build` also takes the login token now, while `NMCR…` via `--token`/`NIMBUS_REGISTRY_TOKEN` still works.
+- **Error bodies.** New routes answer `{error, message}`; the older registry build routes still answer `{error: {code, message}}` for `NMCR` tokens. Clients print `error.message ?? message`. Build logs (`/builds/{id}`, `/log`, `/events`) need write access to the repository.
+- **`--json`.** Every new command takes `--json`. It prints the server's JSON for that call (`MarshalIndent`, two spaces, one trailing newline). For commands that change something, it prints the changed object or `{"ok": true}`. With `--json`, nothing else goes to stdout.
+- **Tables.** Lists print a header row in capitals, then one row per item. Columns are separated by two spaces and padded to the widest cell (no padding on the last column). Sizes follow the files commands (`sizeStr`, `--bytes` for raw numbers), and times are `YYYY-MM-DD HH:MM` in local time. An empty list prints `No buckets.` / `No repositories.` (and so on) and exits 0.
+- **Confirm.** Risky commands (remove a bucket, revoke/rotate a key, delete a repo/tag/token/webhook, empty the trash, cleanup run, `s3 rm --recursive`, `s3 sync --delete` when anything would be deleted) list what will go on stderr, then ask `Continue? [y/N] ` through the existing `confirm` helper. No terminal and no `--yes`: exit 2 `Add --yes to do this without a prompt.` A no: exit 1 `Nothing was changed.`.
+- **Shared.** Bucket and repo lists include shared-with-me buckets and org repos with the caller's role (`ROLE` column; `OWNER` for buckets shared with you). The server enforces the role.
+- **Names.** `nimbus buckets …` and `nimbus s3 …` are the same command. `s3://BUCKET/KEY` and `BUCKET/KEY` both name an object, and a bare `BUCKET` is the bucket.
+
+### whoami
+`GET /api/v1/secrets/whoami` (any sign-in). For a user token it also returns:
+`{ "version": "0.2.x", "device": "laptop (linux)"|null, "signedInAt": ISO|null, "expiresAt": null, "scopes": [...], "access": { "secrets": {"ok": true}|{"ok": false, "reason": "…"}, "files": …, "buckets": …, "registry": … }, "usage": { "used": N, "quota": N|null, "buckets": N, "registry": { "namespace": "name"|null, "repos": N, "used": N, "quota": N|null } } }`.
+The reasons are `Off on this server.`, ``Run `nimbus login` again to allow it.`` and `An admin turned it off for you.`.
+Output (user):
+```
+you@example.com (Your Name)
+server   https://host (Nimbus 0.2.x)
+cli      0.2.x
+device   laptop (linux), signed in 2026-11-29 14:02
+expires  never
+
+access
+  ✓ files
+  ✓ secrets
+  ✗ buckets   Off on this server.
+  ✓ registry
+
+usage
+  storage   1.2 GB of 10 GB (12%)        # or "1.2 GB (no limit)"
+  buckets   3
+  registry  ninja, 4 repositories, 300 MB   # or "no name yet" / "300 MB of 1 GB"
+```
+The access rows are always in the order files, secrets, buckets, registry, and a reason is padded to start after `registry` + 3 spaces. A machine token keeps today's one line. An older server without `access` keeps today's one line too. `--json` prints the response.
+
+### help
+- The only source is `packages/cli/help/`: `index.txt` (`nimbus help` and bare `nimbus`), plus `<command>.txt` and `<command>-<sub>.txt` (for example `s3.txt`, `s3-cp.txt`, `registry-login.txt`). `node scripts/gen-cli-help.mjs` writes `packages/cli-go/help/` (go:embed), `packages/cli/src/help.ts`, and the block between `# BEGIN HELP` / `# END HELP` in `nimbus.sh`. `--check` exits 1 when any of them is stale.
+- `nimbus help`, `nimbus help CMD [SUB]`, `nimbus CMD --help`, `nimbus CMD -h` and `nimbus CMD SUB -h` print the most specific file that exists (`s3 cp` → `s3-cp.txt`, else `s3.txt`) to stdout, exit 0. `s3` and `buckets` share files: the source is `buckets*.txt`, and `s3*` resolves to it.
+- Unknown command: stderr `nimbus: 'lss' is not a command. Did you mean 'ls'?` (or without the hint), then `Run 'nimbus help' for the list.`, exit 2. The hint is the command or alias with the smallest Levenshtein distance ≤ 2, ties broken by list order. An unknown subcommand works the same: `nimbus s3: 'cpp' is not a command. Did you mean 'cp'?` / `Run 'nimbus help s3'.`.
+- `index.txt` groups commands under `Files`, `Sync`, `Buckets (S3)`, `Registry`, `Secrets`, `Account`, one line each: `  NAME  summary`, padded.
+
+## Buckets (`buckets`, alias `s3`)
+Needs the `buckets` scope (`withScope`, see Batch 3). Data commands (`ls`, `cp`, `sync`, `rm` on `s3://`) also need `files`: bytes, folders and trash go through the existing files API, so versions, trash and activity behave as in the web. Shared rules (`--json`, tables, confirm, exit codes, SIZE) are in "Batch 3". Errors are `{ "error": "<code>", "message": "..." }`; the CLI prints `nimbus: MESSAGE` to stderr and exits 1 (4 for 401 and `no_scope`). S3 off on the server or for the member: `403 forbidden` with `The S3 API is off on this server.` or `An admin turned S3 off for you.`.
+
+### Server routes (`/api/v1/buckets`, bearer `nmu_` or web session)
+Buckets are addressed by NAME. Names are unique per member and cover own and shared-with-me buckets alike (a shared folder is marked by its viewer under their own name), so there are no clashes.
+- `GET /buckets` -> `{ "buckets": [BucketRow], "endpoint", "region" }`. BucketRow: `{ id, nodeId, name, quiet, role: "owner"|"editor"|"viewer", owner: null|"Name", path, bytes, objects, createdAt, gone }`. `gone`: its folder is in the trash or no longer shared; hidden from S3 clients.
+- `POST /buckets` `{ "name", "quiet"?: false, "nodeId"?: uuid }` -> `{}` or `{ "name" }`. No `nodeId`: makes the folder `My files/S3 buckets/NAME`. With `nodeId`: marks that existing folder (own or shared with the member). `400 refused` with the web's message (bad name, name taken, folder already a bucket, Vault or trashed folder).
+- `GET /buckets/{name}` -> BucketRow plus `allBytes` (with old versions), `config`: `{ quotaBytes, defaultQuotaBytes, bytes, cors: [rule], lifecycle: [rule], lastRun, publicAllowed, publicUrl }`, `endpoint`, `region`. `404 not-found`.
+- `PATCH /buckets/{name}` `{ "name"?, "quiet"? }` -> `{ "name" }` (rename and/or quiet).
+- `DELETE /buckets/{name}` -> `{}`. Only stops it being a bucket: the folder and files stay in My files; keys that named it lose it. Allowed even when S3 was turned off for the member.
+- `GET /buckets/{name}/objects?prefix=a/b/&cursor=` -> `{ "items": [{ key, folder, size, etag, at, nodeId, versions }], "next": null|"cursor" }`. 100 per page. `prefix` is empty or ends in `/` (`400` otherwise). `key` is the full key; a folder is one item with a trailing `/`; `nodeId` is the file's or folder's id in the files API.
+- `POST /buckets/{name}/presign` `{ "key", "seconds" }` (1 to 604800) -> `{ "url" }`; `400` `Make an access key to share links.` when the member has no unrestricted key that can read the bucket.
+- `PATCH /buckets/{name}/settings` any of `{ "quotaBytes": N|null, "cors": [rule], "lifecycle": [rule], "public": { "on": bool, "regenerate"?: bool } }` -> `{ "ok": true }` (`+ "url"` when `public` was sent). Applied in that order; the first `400 refused` stops it and earlier fields stay changed. `[]` clears cors or lifecycle. Rule shapes and limits are the web's (`CorsRule`, `LifecycleRule` in `lib/s3api/bucket-config.ts`; quota 1 MB to 1 PB).
+- `GET /buckets/{name}/metrics?range=24h|7d|30d|1y` (default `7d`) -> `{ range, points: [{ at, reads, writes, lists, deletes, bytesIn, bytesOut, e4xx, e5xx }], totals: { …same, requests }, storage: [{ day, bytes, objects }], topKeys: [{ label, id?, requests, bytes }], topIps, topAgents }` (tops and storage cover 30 days).
+- `GET /buckets/{name}/activity?limit=50&cursor=&since=ISO&op=&errorsOnly=1` -> `{ "rows": [{ id, at, op, bucket, objectKey, keyName, accessKeyId, keyId, status, bytes, ip, agent }], "next" }`, newest first; `since` keeps only rows newer than that time.
+- `GET /s3-keys` -> `{ "keys": [KeyRow], "endpoint", "region" }`. KeyRow: `{ id, name, accessKeyId, perms: ["list","read","write","delete"], prefix, allowedIps, allBuckets, buckets: [names], expiresAt, expired, createdAt, rotatedAt, oldSecretUntil, disabled, lastUsedAt, lastIp, … }`.
+- `POST /s3-keys` `{ "name", "perms": [..], "allBuckets"?, "buckets"?: [names], "expiry"?: "never"|"30"|"90"|"365"|"YYYY-MM-DD", "prefix"?, "allowedIps"?: [cidr], "rotateEveryDays"?: N|null }` -> `{ id, accessKeyId, secret, endpoint, region }` (the secret is shown once). `404` for an unknown bucket name, `400` for the web's validation messages.
+- `GET /s3-keys/{id}` -> `{ key: KeyRow, points: [hourly usage, 7d], rows: [last 10 calls] }`. `PATCH` `{ "disabled": bool }` -> `{}`. `DELETE` -> `{}` (revoke; repeating is fine). `POST /s3-keys/{id}/rotate` `{ "graceSeconds": 0|3600|86400|604800 }` (default 86400) -> `{ id, accessKeyId, secret, endpoint, region }`.
+- No route saves a key into Secrets: the CLI writes it with `POST /secrets` (`secrets` scope).
+
+### Mapping `s3://BUCKET/KEY` to the files API
+`GET /buckets/{name}` gives `nodeId` (the bucket's folder) and `role`. Every files call uses that id as the root, never a path, so shared-with-me buckets work the same (the files API enforces the share). `viewer`: the CLI refuses writes up front (`nimbus: Your role on BUCKET is viewer, so it is read only.`, exit 1).
+- **List** a prefix: `GET /buckets/{name}/objects?prefix=` (S3-style, one level). A whole tree below a prefix: `GET /tree?folder={nodeId of the prefix folder}` (the folder's `nodeId` comes from `objects`; empty prefix: the bucket's `nodeId`) -> `{ id, path, kind, size, sha256 }` with paths relative to that folder.
+- **Upload** `a/b/c.txt`: `POST /uploads/plan { parentId: nodeId, entries: [{ path: "a/b/c.txt", size }] }`, tus with `path` metadata `a/b/c.txt` and `onConflict=version` (a key that exists gets a new version, as S3 overwrite does; same SHA-256 per `POST /uploads/exists` is skipped), `POST /uploads/finish`. Folders along the key are made by the plan (mkdir -p is `POST /uploads/folders { parentId: nodeId, paths }`).
+- **Download**: the file's id from `objects` (`nodeId`) or `/tree` (`id`), then `GET /items/{id}/preview?download=1` as `download` does.
+- **Delete**: `POST /items/trash { ids }`. A key goes to the Trash (restorable); a prefix is its folder item. The bucket folder itself is never trashed by the CLI.
+- Keys with a trailing `/`, an empty segment or `..` are refused (exit 2). A file and a folder with the same name can't both exist in the files API (`a` and `a/b`): the server's message is printed.
+
+### Common
+- `BUCKET` args are a bucket name (also `s3://BUCKET`). `KEY`/`PREFIX` use `/`; leading `/` ignored. An unknown bucket exits 1 `nimbus: No bucket named NAME.` (client text for a 404).
+- **KEY ID args** (`ID`): the full id, an id prefix of 4 or more characters, the access key id (`NMS3…`) or the key's name, matched against `GET /s3-keys`. No match: exit 1 `nimbus: No key matches ID.`; several: exit 1 `nimbus: ID matches more than one key. Use the full id.`
+- Table cells: SIZE human (or raw with `--bytes`), times `YYYY-MM-DD HH:MM` local, none shown as `-`. The short id in tables and messages is the first 8 characters, written `ID8`.
+- Info blocks (`info`, `keys info`, `metrics`) are `LABEL` padded with spaces to the longest label in that block plus 2, then the value.
+
+### Buckets
+- `buckets ls`: `GET /buckets`. Table `NAME  SIZE  OBJECTS  ROLE  OWNER  CREATED` (OWNER `-` for own; a `gone` bucket shows ROLE `hidden`). Empty: `No buckets.`
+- `buckets create NAME [--quiet]`: `POST /buckets`. stdout `created bucket NAME`. (`--quiet`: no S3 request logging.) There is no `--in`; to use an existing folder, `mark`.
+- `buckets mark PATH --name NAME [--quiet]`: PATH is in My files (`GET /path?p=`, so also needs `files`); `POST /buckets { name, nodeId }`. Missing `--name`: exit 2 `--name is needed.` A path that is missing: exit 1 `nimbus: /PATH isn't in My files.`; a file: `nimbus: /PATH isn't a folder.` stdout `marked /PATH as bucket NAME`.
+- `buckets rm NAME [--yes]` (alias `unmark`): confirm on stderr, first `Stop using NAME as an S3 bucket? Its files stay in My files.` then `Continue? [y/N] `; `DELETE /buckets/{name}`; stdout `removed bucket NAME`.
+- `buckets rename OLD NEW`: `PATCH { name }`; stdout `renamed bucket OLD -> NEW`. Apps using the old name stop working; the CLI prints that to stderr as `Apps that use OLD must switch to NEW.`
+- `buckets quiet NAME on|off`: `PATCH { quiet }`; stdout `NAME is quiet` / `NAME is not quiet`. Another word: exit 2 `Say on or off.`
+- `buckets info NAME`: `GET /buckets/{name}`. Rows, in this order (`owner` only when shared with you):
+```
+bucket     NAME
+folder     My files / S3 buckets / NAME
+role       owner
+owner      Alex                        # shared with you only
+size       1.2 GB, 3 objects (1.5 GB with old versions)
+quiet      off
+quota      none                        # or 5 MB
+public     off                         # or the URL
+cors       none                        # or 2 rules (1 rule)
+lifecycle  none                        # or 1 rule
+created    2026-11-17 16:50
+endpoint   http://host
+region     us-east-1
+```
+`size` is `SIZE, N objects` (`1 object`), with ` (SIZE with old versions)` only when `allBytes` is larger. `--bytes` gives raw bytes.
+
+### Settings
+- `buckets quota NAME SIZE|off`: SIZE is a number with an optional unit `B|K|KB|M|MB|G|GB|T|TB|P|PB` (base 1024, case-insensitive, decimals allowed; a bare number is bytes); `PATCH settings { quotaBytes }`. stdout `quota for NAME: 5 MB` / `quota for NAME: off`. Bad SIZE: exit 2 `SIZE is like 500MB, 10GB or off.`
+- `buckets cors NAME FILE.json|-|--clear|--show` and `buckets lifecycle NAME FILE.json|-|--clear|--show`: FILE (or `-` for stdin) holds a JSON array of rules in the server's shape; unreadable or invalid JSON: exit 1 `nimbus: FILE isn't valid JSON.` `--show` prints the current rules as JSON (`MarshalIndent`, two spaces, trailing newline; `[]` when none) and sends nothing. `--clear` sends `[]`. stdout `set N rule(s) of cors for NAME` / `cleared cors for NAME` (`lifecycle` likewise; `1 rule`, `N rules`). Server refusals (`Rule 1 isn't valid.`) exit 1.
+- `buckets public NAME on|off [--new-url]`: `PATCH settings { public: { on, regenerate } }`. stdout the URL (`on`; `--new-url` makes a fresh one and the old stops working) or `public off for NAME`. When an admin hasn't allowed public buckets: exit 1 with the server's message.
+
+### Metrics and activity
+- `buckets metrics NAME [--range 24h|7d|30d|1y]`: `GET .../metrics`. Bad range: exit 2 `--range is 24h, 7d, 30d or 1y.` Block (label width 10):
+```
+bucket    NAME
+range     7d
+requests  12 (8 reads, 3 writes, 1 lists, 0 deletes)
+traffic   in 1.2 MB, out 3.4 MB
+errors    4xx 0, 5xx 0
+storage   1.2 GB, 3 objects                 # last storage row, else -
+```
+then, for each non-empty list of `topKeys`, `topIps`, `topAgents`, a blank line, the heading `top keys (30 days)` / `top addresses (30 days)` / `top clients (30 days)` and a table `NAME  REQUESTS` (keys also `TRAFFIC`, the size of `bytes`; `NAME` is `label`).
+- `buckets activity NAME [--limit N] [--errors] [--follow]`: `GET .../activity?limit=N` (default 20, 1 to 200; `--errors` adds `errorsOnly=1`). Table `TIME  OP  STATUS  BYTES  KEY  IP  OBJECT` (KEY is `keyName` or `-`; OBJECT is `objectKey` or `-`; BYTES human). Newest first. Empty: `No activity.`
+  `--follow`: prints the newest N rows oldest first with no header, as lines of the same fields joined by two spaces (no padding), then polls `?limit=50&since=<at of the last row>` every 2 s and prints new rows the same way; reconnects quietly on errors; Ctrl-C exits 0.
+
+### Keys
+- `buckets keys ls`: `GET /s3-keys`. Table `ID  NAME  ACCESS KEY  PERMS  BUCKETS  EXPIRES  LAST USED  STATUS`. ID is `ID8`; PERMS comma-joined (`list,read`); BUCKETS `all` or the names comma-joined; EXPIRES `YYYY-MM-DD` local or `never`; LAST USED a time or `never`; STATUS `disabled` (wins), `expired`, else `active`. Empty: `No access keys.`
+- `buckets keys create [--bucket NAME]… [--all] [--read-only | --perms list,read,write,delete] [--prefix P] [--ip CIDR]… [--expires 30d|12h|YYYY-MM-DD|never] [--name N] [--env | --aws-profile NAME] [--save-to-secret PROJECT/ENV]`
+  - Needs `--bucket` or `--all` (else exit 2 `Pick --bucket NAME (repeat it) or --all.`). `--perms` (comma-separated, any of the four, unknown word exit 2) defaults to all four; `--read-only` is `list,read`; giving both exits 2. `--name` defaults to `nimbus cli`. `--ip` is repeatable (or comma-separated). `--expires` default `never`; a duration is turned into the local date of now plus that time, rounded up to a whole day (the key lasts to the end of that day); a date is sent as is. `--env` and `--aws-profile` together exit 2.
+  - `POST /s3-keys`; the bucket names go in `buckets`. stdout, default:
+```
+created key NAME (ID8)
+access key id      NMS3XXXXXXXXXXXXXXXX
+secret access key  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+endpoint           http://host
+region             us-east-1
+```
+  (label width 19) and on stderr `The secret is shown once. Keep it now.` `--env` replaces stdout with exactly four lines `AWS_ACCESS_KEY_ID=…`, `AWS_SECRET_ACCESS_KEY=…`, `AWS_ENDPOINT_URL=…`, `AWS_REGION=us-east-1` (no quoting). `--aws-profile NAME` replaces it with an ini block:
+```
+[NAME]
+aws_access_key_id = NMS3…
+aws_secret_access_key = …
+region = us-east-1
+endpoint_url = http://host
+```
+  `--json` prints the server JSON (with the secret).
+  - `--save-to-secret PROJECT/ENV`: after creating, `POST /secrets { project, env, path: "/", set: { S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_ENDPOINT } }` (needs the `secrets` scope). The secret row (or `--env`/`--aws-profile` output) is then NOT printed unless `--env`/`--aws-profile` was also given; stdout `saved to PROJECT/ENV as S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_ENDPOINT` (`202 pending`: `waiting for approval in PROJECT/ENV`). If saving fails, the key is printed in full anyway and the exit code is 1.
+- `buckets keys rotate ID [--grace 0|1h|24h|7d] [--yes] [--env | --aws-profile NAME] [--save-to-secret PROJECT/ENV]`: default grace `24h` (else exit 2 `--grace is 0, 1h, 24h or 7d.`). Confirm: `Rotate key NAME (ID8)? The old secret stops working in 24h.` (grace 0: `…stops working now.`); `POST /s3-keys/{id}/rotate { graceSeconds }`; stdout like create with `rotated key NAME (ID8)`.
+- `buckets keys disable ID` / `enable ID`: `PATCH { disabled }`; stdout `disabled key NAME (ID8)` / `enabled key NAME (ID8)`.
+- `buckets keys revoke ID [--yes]`: confirm `Revoke key NAME (ID8)? Anything using it stops working.`; `DELETE`; stdout `revoked key NAME (ID8)`.
+- `buckets keys info ID`: `GET /s3-keys/{id}`. Rows (label width 13; a `-` for none):
+```
+id           edf1a0b3-4546-4ed3-b30b-a77aeaccd75b
+name         NAME
+access key   NMS3…
+perms        list,read
+buckets      all                  # or names, comma-joined
+prefix       -
+addresses    any                  # or the CIDRs, comma-joined
+status       active
+expires      2026-12-28 19:44     # or never
+created      2026-11-28 19:44
+rotated      never
+old secret   works until 2026-11-29 19:44     # only while oldSecretUntil is set
+last used    2026-11-28 20:01 from 10.0.0.5   # or never
+requests     12 in the last 7 days            # sum of points
+```
+then, when `rows` is not empty, a blank line and the `activity` table of those rows.
+
+### Data (`s3://`)
+`s3://BUCKET/KEY` and `BUCKET/KEY` both work where a remote is expected; a path that exists locally wins over `BUCKET/KEY` only when the argument has no `s3://`. Sizes in lines are raw bytes, as in the files commands. Writes need role `owner` or `editor`.
+- `buckets ls [s3://BUCKET[/PREFIX]] [--recursive]`: no argument is `buckets ls`. Otherwise one level of the prefix (trailing `/` optional) from `objects`: `d<TAB>-<TAB>NAME/` then `f<TAB>SIZE<TAB>NAME` (names relative to the prefix, byte order, folders first). `--recursive`: files only, `f<TAB>SIZE<TAB>KEY` with the full key from the bucket, in byte order (the client walks `objects` folder by folder). Nothing there: no output, exit 0.
+- `buckets cp SRC DST [--recursive]`: exactly one side is `s3://`. Copying between buckets: exit 2 `Copy between buckets isn't supported.`
+  - Local to bucket: DST is a key, or a prefix when it is empty or ends in `/` (the file keeps its name). A folder needs `--recursive` (exit 2 `PATH is a folder. Add --recursive.`) and its contents (not the folder itself) go under the prefix. Upload rules, symlink skipping and the hash check are `upload`'s; existing keys get a new version. Lines `uploaded s3://BUCKET/KEY (SIZE)`, `skipped s3://BUCKET/KEY (already uploaded)`, `failed s3://BUCKET/KEY: MESSAGE`, then `N uploaded, N skipped, N failed`; exit 1 if any failed.
+  - Bucket to local: a key goes to LOCAL (a folder: inside it) as `download` does; a prefix needs `--recursive` (exit 2 `s3://BUCKET/PREFIX is a folder. Add --recursive.`) and its contents come down into LOCAL. Lines `downloaded PATH (SIZE)`, `skipped PATH`, `failed PATH: MESSAGE`, then `N downloaded, N skipped, N failed`. A missing key: exit 1 `nimbus: s3://BUCKET/KEY isn't there.`
+- `buckets sync SRC DST [--delete] [--dry-run] [--exclude PAT]…`: one way, local to bucket or bucket to local (a prefix or `s3://BUCKET`); two-way is `nimbus sync`. A file is copied when the other side has no file at that relative path, or its size differs, or its SHA-256 differs (bucket hashes from `GET /tree`; size only when the server has no hash yet). This is stricter than aws (no mtime). `--exclude` and the `.nimbusignore` and built-in rules work as in "Ignoring" (on the local side; `--exclude` also filters keys). Like `sync`, any unreadable local file stops it before anything changes (`nimbus: Can't read PATH. Nothing was changed.`, exit 1). Empty folders are not made.
+  - `--delete` removes what the destination has and the source doesn't: in a bucket, files go to the Trash (only the top of a removed folder tree; `trashed s3://BUCKET/KEY`); locally, files and folders are removed for good (`deleted PATH`). When anything would go, and not `--dry-run`: the list on stderr, then `Continue? [y/N] ` (Batch 3 confirm rules; `--yes`). Without `--delete` nothing is removed.
+  - Order: removals first, then copies. Lines: `trashed s3://BUCKET/KEY` / `deleted PATH`, `uploaded s3://BUCKET/KEY (SIZE)` / `downloaded PATH (SIZE)`, `failed X: MESSAGE`, then `N uploaded, N trashed, N failed` (to bucket) or `N downloaded, N deleted, N failed` (to local). `--dry-run` prints `would trash …`, `would delete …`, `would upload s3://BUCKET/KEY`, `would download PATH` and `dry run: N to upload, N to trash` / `dry run: N to download, N to delete`. The whole bucket as DST/SRC with `--delete` is allowed (the bucket folder itself is never touched).
+- `buckets rm s3://BUCKET/KEY [--recursive] [--yes]`: a key: `POST /items/trash`; stdout `trashed s3://BUCKET/KEY` (no prompt). A prefix needs `--recursive` (exit 2 `s3://BUCKET/PREFIX is a folder. Add --recursive.`): confirm lists up to 10 names on stderr and `Move N item(s) under s3://BUCKET/PREFIX/ to the Trash?` then `Continue? [y/N] `; stdout `trashed s3://BUCKET/PREFIX/`. With an empty prefix (`s3://BUCKET`), each top-level entry is trashed and printed. Things in the Trash can be restored from `nimbus trash`.
+- `buckets presign s3://BUCKET/KEY [--expires 1h]`: `POST .../presign { key, seconds }`; `--expires` is a duration as in the files commands (`90m`, `12h`, `7d`; default `1h`; 1 s to 7 d, else exit 2 `--expires is like 90m, 12h or 7d, up to 7d.`). stdout the URL. `--json` prints `{ "url" }`.
+
+## Registry (`registry`)
+`nimbus registry …` manages the container registry. Rules: "Batch 3" above (scope errors with exit 4, `--json`, tables, `Continue? [y/N] ` confirm with `--yes`, `ROLE` from the server). Routes live under `{server}/api/v1/registry`, take `Authorization: Bearer nmu_…` (scope `registry`) and the web session. `registry build` is unchanged apart from taking the login token too.
+- **Errors** on these routes are `{ "error": "code", "message": "…" }` (flat; the clients print `message`; `registry build`'s two routes keep the nested `{error:{code,message}}`, so read `error.message ?? message`). `403 forbidden` carries why the registry can't be used: `The container registry isn't turned on on this server.`, `An admin turned the registry off.`, `An admin turned the registry off for you.`, or (no name yet) `Pick your registry name at SERVER/registry first.` (`registry claim NAME` fixes that). A role that's too low is `403 forbidden` (`You can only read this repository.`, `You need admin access to this repository.`, `Only an owner of the org can do that.`), a missing or unreadable repo `404 not_found`, anything else `400 bad_request`. All print `message` to stderr and exit 1 (401 and `no_scope` exit 4).
+- **REPO** is `namespace/name` (name may hold `/`). **REPO:TAG** splits at the last `:` when what follows has no `/`. A wrong shape exits 2 `REPO is namespace/name.`. Every call sends the repo as `?repo=` (GET, DELETE) or `repo` in the JSON body.
+- **Times** `YYYY-MM-DD HH:MM` local; `-` for null. **Sizes** `sizeStr`, `--bytes` for raw. **IDs** are shown as their first 8 characters and accepted as the full id or any unique start of at least 8 (matched against the list the command already fetches; no match exit 1 `No such X: ID`, several exit 2 `ID matches more than one X.`). **Digests** print as the first 19 characters (`sha256:` + 12 hex). **Policy text**: the set keys in this order as `keep-last=N untagged-days=N not-pulled-days=N keep-pattern=P delete-pattern=P` (server keys `keepLast`, `untaggedDays`, `notPulledDays`, `keepPattern`, `deletePattern`), joined by a space.
+- **Confirm text.** Wherever a command below says "stderr TEXT, confirm", TEXT is printed on stderr (one line, then any listed items one per line, indented two spaces) and then the shared `Continue? [y/N] ` prompt follows.
+- **Key/value blocks** (`info`, `builds info`, `scan`) print `LABEL`, padded with spaces to the widest label in that block, two spaces, then the value. A command that changes something prints one lowercase line on stdout (below), or the server JSON with `--json`.
+
+### Repositories
+- `registry claim NAME`: `GET /name?name=` (a refusal prints its `error` text, exit 1), `POST /name {name}`; prints `claimed NAME`. Works for a member without a name (the only call that does).
+- `registry ls [--bytes] [--json]`: `GET /repos` -> `{repos: [{fullName, role, isPublic, archived, tags, bytes, pushedAt, description}]}` (yours and orgs'; server order). Table `REPO  ROLE  VISIBILITY  TAGS  SIZE  PUSHED`; VISIBILITY `public` or `private`, plus ` (archived)`. None: `No repositories.`
+- `registry create REPO [--public] [--description TEXT]`: `POST /repos {repo, public, description}`; prints `created REPO`. A taken name, one in Trash, a refused public, a description over 100 characters or no right to create there: the server's message, exit 1 (the repo exists already when only the description is refused).
+- `registry info REPO [--json]`: `GET /repo?repo=` -> `{fullName, isPublic, role, description, archived, immutablePattern, blockCritical, policy, nsPolicy, moved: {from, until}|null, bytes, tags (a count), readme: {source: "custom"|"annotation"|null, markdown}, …}`. Rows in this order: `repo`, `visibility` (`public`/`private`), `role`, `description` (`-`), `archived` (`yes`/`no`), `tags`, `size`, `immutable` (pattern or `-`), `block-critical` (`on`/`off`), `cleanup` (policy text then ` (this repository)`, else the namespace's then ` (registry name)`, else `-`), `moved` (only when set: `was OLD until TIME`), `readme` (`custom`, `from image` or `none`).
+- `registry rm REPO [--yes]`: `GET /repo` for the count, stderr `Delete REPO (N tags, SIZE)? It stays in Trash for 7 days.`, confirm, `DELETE /repo?repo=`; prints `deleted REPO (in Trash for 7 days)`.
+- `registry rename REPO NEW`: NEW is `ns/name`, or a bare `name` in REPO's namespace. `PATCH /repo {repo, rename}`; prints `renamed REPO to NEW (the old name still works for 30 days)`.
+- `registry archive REPO` / `unarchive REPO`: `PATCH /repo {repo, archived}`; `archived REPO` / `unarchived REPO`.
+- `registry visibility REPO public|private`: `PATCH {repo, public}`; `REPO is now public|private`. Anything else exits 2.
+- `registry description REPO TEXT`: `PATCH {repo, description}` (`""` clears; 100 characters at most); `updated REPO`.
+- `registry readme REPO`: prints the README markdown (`readme.markdown` from `GET /repo`) to stdout unchanged; none prints nothing, exit 0. `registry readme REPO FILE` (`-` is stdin): the file's UTF-8 text (64 KB at most) in `PATCH {repo, readme}`; `updated the README of REPO`. `registry readme REPO --clear`: `readme: null` (goes back to the image's own); `reset the README of REPO`.
+- `registry block-critical REPO on|off`: `PATCH {repo, blockCritical}`; `REPO blocks pulls of images with critical findings` / `REPO no longer blocks pulls`.
+
+### Tags
+- `registry tags REPO [--bytes] [--json]`: `GET /tags?repo=` -> `{scan: bool, tags: [{name, digest, bytes, platforms[], pushedAt, immutable, scan: {status, critical, high, medium, low, scannedAt}|null}]}`, newest first. Columns `TAG  DIGEST  SIZE  PLATFORMS  PUSHED  SCAN  FLAGS`; PLATFORMS comma-joined or `-`; SCAN only when `scan` is true: `C1 H2 M3 L4` (the counts) when `status` is `done`, else the status (`pending`, `running`, `failed`) or `-`; FLAGS `immutable` or `-`. None: `No tags.`
+- `registry tags rm REPO:TAG... [--yes]`: every argument must name the same repo (else exit 2 `Name one repository.`). Stderr `Delete N tag(s) from REPO: a, b, c` then confirm. `POST /tags/delete {repo, tags}` -> `{deleted: [tag], skipped: [{tag, error}]}`. Stdout `deleted REPO:TAG` per deleted tag, stderr `skipped REPO:TAG: ERROR` per skipped one; exit 1 when any was skipped. (The server stops at 200 tags per call; the clients send chunks of 200.)
+- `registry immutable REPO`: shows the pattern (`PATTERN` alone on a line from `GET /repo`) or `No immutable pattern.`. `registry immutable REPO PATTERN...`: the patterns joined with `,` (a glob where `*` is any text and `?` one character; a lone `re:REGEX` is a regular expression and can't be combined: exit 2 `A regular expression can't be combined with other patterns.`), `PATCH {repo, immutable}`; `immutable tags of REPO: PATTERN`. `--clear`: sends `""`; `REPO has no immutable tags now`.
+
+### Tokens and login
+- `registry tokens [ls] [--json]`: `GET /tokens` -> `{tokens: [{id, name, access, allRepos, repos[], expiresAt, expired, lastUsedAt}]}` (yours, newest first). Columns `ID  NAME  ACCESS  REPOS  EXPIRES  LAST USED`; REPOS `all` or comma-joined; EXPIRES a time, `never` or `expired`; LAST USED a time or `never`. None: `No tokens.`
+- `registry tokens create NAME [--access pull|push|delete] [--repo REPO]... [--expires 30d|90d|365d|never]`: defaults `pull`, all repositories, `90d`. `POST /tokens {name, access, repos?, expiry}` where `expiry` is `"30"`, `"90"`, `"365"` or `"never"` (a repo you can't see: 404). Stdout is the token alone (`NMCR…`); stderr `created token NAME (ACCESS, all repositories|a, b, expires in 90 days|never expires)`. A bad `--expires` exits 2 `--expires is 30d, 90d, 365d or never.`.
+- `registry tokens revoke ID... [--yes]`: stderr `Revoke:` then one `  NAME (ID8)` per line, then `Continue? [y/N] `, `DELETE /tokens/{id}` each; `revoked NAME`.
+- `registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]`: `POST /login {host: HOSTNAME, readOnly, expiresDays}` (`expiresDays` 90 by default, `null` for never) -> `{token, name: "CLI on HOSTNAME", access: "push"|"pull", expiresAt, registry: "host:port", url, username: "nimbus"}`. HOSTNAME is the machine's name (`os.hostname()`). The server first revokes this member's older token with the same name, so a second login replaces the first. The token is pull+push (`--read-only`: pull). Then for each of `docker` and then `podman` found on PATH (docker is required unless `--no-docker`; podman only when installed): run `TOOL login REGISTRY -u nimbus --password-stdin` with the token on stdin and print `logged in to REGISTRY with TOOL`. After that `token CLI on HOSTNAME: push+pull, expires 2027-02-26` (`pull only`; `never expires`; the date is `expiresAt` as local `YYYY-MM-DD`) on stdout. `--no-docker`: touches no tool, prints the token alone on stdout and on stderr `Use it with: docker login REGISTRY -u nimbus`. No docker (and not `--no-docker`): the token is revoked again (`DELETE /login?host=HOSTNAME`), exit 1 `docker isn't installed. Use --no-docker to print the token instead.`; a failed `docker login` does the same and exits 1 `docker login failed.`. A development server may answer plain http on `localhost`, which docker accepts.
+- `registry logout`: `DELETE /login?host=HOSTNAME` -> `{revoked: N, registry}`, then `TOOL logout REGISTRY` for docker and podman on PATH (their failures are ignored). Prints `logged out of REGISTRY` (and `revoked the token CLI on HOSTNAME` when `revoked` > 0, before it).
+
+### Access
+Needs admin of the repository (the server says `You need admin access to this repository.`).
+- `registry access REPO [--json]`: `GET /access?repo=` -> `{collaborators: [{name, email, role}], teams: [{name, role}] (teams that already reach it), orgTeams: [{id, name}]}`. Table `NAME  EMAIL  ROLE` (none: `No collaborators.`). When `orgTeams` is not empty a blank line, then table `TEAM  ROLE` of `teams` (none: `No teams.`).
+- `registry access REPO add EMAIL ROLE`: ROLE `read|write|admin`. `POST /access {repo, email, role}` adds or changes; `EMAIL is now ROLE on REPO`.
+- `registry access REPO rm EMAIL [--yes]`: stderr `Remove EMAIL from REPO?` list, confirm, `DELETE /access?repo=&email=`; `removed EMAIL from REPO`.
+- `registry access REPO team TEAM ROLE|none`: `POST /access/team {repo, team, role|null}` (org owners; TEAM is its name); `TEAM now has ROLE on REPO` / `TEAM no longer has access to REPO`.
+- `registry orgs [ls] [--json]`: `GET /orgs` -> `{orgs: [{name, displayName, role, members, repos}]}`; table `NAME  ROLE  MEMBERS  REPOS`; none `No orgs.`.
+- `registry orgs members ORG [--json]`: `GET /orgs?org=` -> `{members: [{name, email, role}]}`; table `NAME  EMAIL  ROLE`. `… ORG add EMAIL owner|write|read`: `POST /orgs {org, email, role}` (adds or changes; owners only); `EMAIL is now ROLE in ORG`. `… ORG rm EMAIL [--yes]`: `DELETE /orgs?org=&email=`; `removed EMAIL from ORG`.
+
+### Builds
+- `registry builds [REPO] [--limit N] [--json]`: `GET /builds[?repo=&limit=N]` (default 30, at most 100; without REPO the latest across the repositories you can write to) -> `{builds: [{id, repo, status, trigger, ref, tags[], createdAt, startedAt, finishedAt}], more}`, newest first. Table `ID  REPO  STATUS  TRIGGER  REF  TAGS  CREATED  TOOK`; TAGS comma-joined or `-`; TOOK is `finishedAt - startedAt` as `Ns` below a minute, `Nm Ns` below an hour, else `Nh Nm` (`-` when not finished). None: `No builds.`
+- `registry builds info ID [--json]`: `GET /builds/{id}` -> `{id, repo, status, reason, trigger, ref, commit, tags, digest, rule, who, createdAt, startedAt, finishedAt}`. Block rows: `id` (full), `repo`, `status`, `reason` (only when set), `trigger`, `ref`, `commit`, `tags`, `digest`, `rule`, `by`, `created`, `started`, `finished` (`-` for empty values).
+- `registry builds logs ID [--follow]`: without `--follow`, `GET /builds/{id}/log` (text/plain) goes to stdout with a final newline when it has any text. With it, `GET /builds/{id}/events` as `registry build` follows it (each `line`'s `text` on stdout; reconnect rules there); exit 0 on `success`, 1 on `failed`, `cancelled` or `stopped` with the reason on stderr.
+- `registry builds cancel ID`: `POST /builds/{id}/cancel`; `cancelled ID8`. `registry builds rerun ID`: `POST /builds/{id}/rerun` -> `{id}`; `started build NEWID8`.
+- `registry triggers REPO [--json]`: `GET /triggers?repo=` -> `{source: {kind: "github"|"git"|"upload", url, webhookUrl}|null, rules: [{id, sourceType, pattern, tags[], platforms[], schedule, enabled}]}`. Rows `source` (`KIND URL`, or `KIND` for uploads, or `none`), `webhook` (`webhookUrl`; only when set), a blank line, then table `RULE  TYPE  PATTERN  TAGS  PLATFORMS  SCHEDULE  ENABLED` (`yes`/`no`; `-` for empty). No rules: `No build rules.`
+- `registry triggers run REPO [RULE] [--branch NAME | --tag NAME]`: `POST /triggers/run {repo, rule?, ref?: {type, name}}` -> `{id}`; `started build ID8`. RULE is a rule id or its start. Needs a connected GitHub/git source and a rule matching the ref (a literal pattern needs no `--branch`/`--tag`); the server's message otherwise, exit 1.
+
+### Scans and SBOM
+- `registry scan REPO:TAG [--json]`: `GET /scan?repo=&tag=` -> `{scan: "on"|"off", digest, status, critical, high, medium, low, scannedAt, vulns: [{id, pkg, installed, fixed, severity, title}], error}`. `scan: "off"`: stderr `Scanning isn't turned on on this server.`, exit 1. Block rows `image` (`REPO:TAG (DIGEST19)`), `status` (`not scanned` when the server has no `status`), and when scanned `critical`, `high`, `medium`, `low`, `scanned` (a time); `error` row when set. With vulns: blank line, table `ID  SEVERITY  PACKAGE  INSTALLED  FIXED  TITLE` (`-` for empty), server order.
+- `registry scan REPO:TAG --rescan`: `POST /scan {repo, tag}` (writers); `scan queued for REPO:TAG`.
+- `registry scan REPO --all [--json]`: from `GET /tags` (its `scan` flag false: the same error as above): table `TAG  STATUS  CRITICAL  HIGH  MEDIUM  LOW  SCANNED`, `-` where there is no scan. A REPO without `:TAG` and without `--all` exits 2 `scan needs REPO:TAG, or REPO --all.`.
+- `registry sbom REPO:TAG [--format table|csv|spdx-json] [--json]`: `GET /sbom?repo=&tag=[&format=]`. `table` (default) uses the JSON `{source, packages: [{name, version, type, licenses[]}], truncated}`: columns `NAME  VERSION  TYPE  LICENSES` (comma-joined or `-`); `source` null: `No package list for that image.` (exit 0). `csv` and `spdx-json` write the response body to stdout as is. `--json` prints the JSON form.
+
+### Trash and cleanup
+- `registry trash [ls] [--json]`: `GET /trash` -> `{trash: [{kind: "repo"|"tag"|"manifest", id, label, repo, deletedAt, daysLeft}]}`, newest first. Table `ID  KIND  NAME  REPO  DELETED  LEFT` (`LEFT` is `Nd`). Empty: `The registry trash is empty.`
+- `registry trash restore ID [--as NAME]`: `POST /trash/restore {id, as?}` -> `{kind, label}`; prints `restored KIND LABEL`. A tag whose name is taken: `409 {error: "conflict"}`; stderr the message and `Use --as NAME to restore it under another name.`, exit 1.
+- `registry trash rm ID... [--yes]`: list `KIND LABEL (REPO)`, confirm, `DELETE /trash?id=`; `deleted LABEL`.
+- `registry trash empty [--yes]`: empty trash prints `The registry trash is empty.` without asking; else list the items on stderr, confirm, `DELETE /trash` -> `{purged, skipped: [{label, error}]}`; prints `emptied the registry trash (N items)`; stderr `kept LABEL: ERROR` per skipped, exit 1 when any.
+- `registry cleanup REPO [--json]`: `GET /cleanup?repo=` -> `{policy, nsPolicy, effective}`. One row `policy`: policy text and ` (this repository)` when `policy` is set, else the namespace's and ` (registry name)`, else `none`.
+- `registry cleanup REPO set [--keep-last N] [--untagged-days N] [--not-pulled-days N] [--keep-pattern P] [--delete-pattern P] | --inherit`: `PUT /cleanup {repo, policy: {keepLast, untaggedDays, notPulledDays, keepPattern, deletePattern} | null}` (only the given keys; `--inherit` sends `null`); `updated the cleanup policy of REPO` / `REPO follows its registry name's cleanup policy`. Server limits are in its message (exit 1).
+- `registry cleanup REPO --preview [--json]`: `GET /cleanup/preview?repo=` -> `{tags: [name], untagged: [digest]}`; table `KIND  NAME` with `tag` / `untagged image`; none: `Nothing would be cleaned up.`
+- `registry cleanup REPO --run [--yes]`: previews first (nothing: `Nothing to clean up.`, exit 0), lists what moves, confirm, `POST /cleanup {repo}` -> `{tags, untagged}`; `moved N tags and M untagged images to Trash` (both numbers always, no plural handling). `--preview` and `--run` together exit 2.
+
+### Webhooks
+Only the owner of the registry name manages them (`You can't add webhooks here.`, `You can't change that webhook.`). SCOPE is a REPO, or a bare registry name for the hooks that cover every repo.
+- `registry webhooks SCOPE [--json]`: `GET /webhooks?repo=` (or `?namespace=`) -> `{hooks: [{id, url, events[], enabled, repo}]}`. Table `ID  REPO  URL  EVENTS  ENABLED` (`REPO` is the name part or `-`). None: `No webhooks.`
+- `registry webhooks SCOPE add URL [--events push,delete,scan,build]`: `POST /webhooks {repo|namespace, url, events}` (default all four) -> `{id, secret}`. Stdout: the secret alone; stderr `added webhook ID8. The signing secret is shown once.`
+- `registry webhooks SCOPE rm ID [--yes]`: confirm; `DELETE /webhooks/{id}`; `removed webhook ID8`. `… enable ID` / `… disable ID`: `PATCH /webhooks/{id} {enabled}`; `enabled webhook ID8` / `disabled webhook ID8`.
+- `registry webhooks SCOPE test ID`: `POST /webhooks/{id}/test` -> `{ok, status, error}`; `ok`: `test delivered (HTTP 200)`; else stderr `test failed: ERROR` and exit 1. `… log ID`: `GET /webhooks/{id}` -> `{deliveries: [{at, event, status, attempts, error, delivered}]}`; table `AT  EVENT  STATUS  TRIES  RESULT` (STATUS the HTTP code or `-`, RESULT `ok` or the error); none `No deliveries.`
+- IDs for `rm`, `enable`, `disable`, `test` and `log` are looked up in `GET /webhooks` for SCOPE.
 
 ## Downloads
 No token needed; `403` when an admin turned the CLI off, `404` when this server has no such build.

@@ -54,7 +54,9 @@ export function ipAllowed(list: string[] | null, ip: string | null) {
 export const clientIp = (req: Request) => ipFrom(req.headers)
 
 // What a CLI sign-in may do. `asked` is what `nimbus login` sent (nothing: just secrets, as before);
-// `avail` is what this server can give now: secrets needs Secrets on and a root key, files needs only the CLI on.
-export const CLI_SCOPES = ["secrets", "files"] as const
-export const grantScopes = (asked: string[], avail: { secrets: boolean; files: boolean }) =>
+// `avail` is what this server can give now: secrets needs Secrets on and a root key, files needs only the CLI on,
+// buckets and registry need that feature turned on for the server.
+export const CLI_SCOPES = ["secrets", "files", "buckets", "registry"] as const
+export type CliScope = (typeof CLI_SCOPES)[number]
+export const grantScopes = (asked: string[], avail: Record<CliScope, boolean>) =>
   CLI_SCOPES.filter((s) => (asked.length ? asked : ["secrets"]).includes(s) && avail[s])
