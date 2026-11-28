@@ -62,7 +62,11 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
           <p className="text-sm text-pretty text-muted-foreground">It asks to act as you, with:</p>
           <ul className="list-inside list-disc text-sm text-muted-foreground" aria-label="Access requested">
             {(device.scopes ?? ["secrets"]).map((s) => (
-              <li key={s}>{s === "files" ? "Your files: list, upload, download, move and trash (never delete for good)" : "Secrets, as you"}</li>
+              <li key={s}>
+                {s === "files"
+                  ? "Your files: list, search, upload, download, move, trash and restore, share links and transfers, and delete from the trash for good (never your Vault)"
+                  : "Secrets, as you"}
+              </li>
             ))}
           </ul>
           <p className="font-mono text-2xl tracking-widest" data-testid="device-code">{code.toUpperCase()}</p>
@@ -113,9 +117,10 @@ export function Downloads({ binaries }: { binaries: Bin[] }) {
 }
 
 // Devices where `nimbus login` is signed in as you. `heading`: false where a card already titles the list (Account).
-export function Devices({ tokens, heading = true }: { tokens: Tok[]; heading?: boolean }) {
+// `all`: a Sign out all button when there are two or more.
+export function Devices({ tokens, heading = true, all = false }: { tokens: Tok[]; heading?: boolean; all?: boolean }) {
   const router = useRouter()
-  const [drop, setDrop] = useState<Tok | null>(null)
+  const [drop, setDrop] = useState<Tok | "all" | null>(null)
   return (
     <section className="flex flex-col gap-2" aria-label="Signed-in devices">
       {heading && <h4 className="text-sm font-semibold">Signed-in devices</h4>}
@@ -139,7 +144,25 @@ export function Devices({ tokens, heading = true }: { tokens: Tok[]; heading?: b
       ) : (
         <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">No command line is signed in as you.</p>
       )}
-      {drop && (
+      {all && tokens.length > 1 && (
+        <Button variant="outline" size="sm" className="w-fit text-destructive" onClick={() => setDrop("all")}>
+          Sign out all {tokens.length}
+        </Button>
+      )}
+      {drop === "all" && (
+        <Confirm
+          title={`Sign out all ${tokens.length} devices?`}
+          description="Every command line signed in as you stops working at once, including servers and CI jobs that use one of these tokens."
+          action="Sign out all"
+          danger
+          run={async () => {
+            for (const t of tokens) await api(`/../cli/tokens/${t.id}`, "DELETE")
+            router.refresh()
+          }}
+          onClose={() => setDrop(null)}
+        />
+      )}
+      {drop && drop !== "all" && (
         <Confirm
           title={`Sign out ${drop.name}?`}
           description="Its token stops working at once. It can sign in again with nimbus login."

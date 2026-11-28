@@ -1,6 +1,7 @@
 import { Parser, Renderer, marked, type Token, type Tokens } from "marked"
 import { Fragment } from "react"
 
+import { OsTabs, OutputBlock, type Os } from "@/components/cli-docs"
 import { CodeBlock } from "@/components/secrets/code-block"
 
 // Renders docs/secrets.md (kept in content/secrets-guide.md) as the in-app guide.
@@ -29,6 +30,22 @@ const inline = (tokens: Token[] | undefined) => (
   <span dangerouslySetInnerHTML={{ __html: Parser.parseInline(tokens ?? [], { renderer }) }} />
 )
 
+// ```bash os=linux (os=macos, os=windows) fences next to each other become one OsTabs.
+type OsToken = { type: "os"; raw: string; blocks: { os: Os; text: string }[] }
+const osOf = (t: Token) => (t.type === "code" ? (t.raw.match(/^\s*```[^\n]*\bos=(linux|macos|windows)\b/)?.[1] as Os | undefined) : undefined)
+function osGroups(tokens: Token[]) {
+  const out: (Token | OsToken)[] = []
+  for (const t of tokens) {
+    const os = osOf(t)
+    const last = out.at(-1)
+    if (os && last?.type === "os") last.blocks.push({ os, text: (t as Tokens.Code).text })
+    else if (os) out.push({ type: "os", raw: t.raw, blocks: [{ os, text: (t as Tokens.Code).text }] })
+    else if (t.type === "space" && last?.type === "os") continue
+    else out.push(t)
+  }
+  return out as Token[]
+}
+
 const HEAD = {
   2: "mt-12 scroll-mt-20 border-b pb-2 text-xl font-semibold tracking-tight first:mt-0",
   3: "mt-8 scroll-mt-20 text-base font-semibold",
@@ -55,8 +72,10 @@ export function GuideDoc({ md, slots }: { md: string; slots: Record<string, Reac
         return <Fragment key={i}>{inline((t as Tokens.Text).tokens)}</Fragment>
       case "code": {
         const c = t as Tokens.Code
-        return <CodeBlock key={i} text={c.text} />
+        return c.lang === "output" ? <OutputBlock key={i} text={c.text} /> : <CodeBlock key={i} text={c.text} />
       }
+      case "os":
+        return <OsTabs key={i} blocks={(t as OsToken).blocks} />
       case "list": {
         const l = t as Tokens.List
         const Tag = l.ordered ? "ol" : "ul"
@@ -102,7 +121,7 @@ export function GuideDoc({ md, slots }: { md: string; slots: Record<string, Reac
     }
   }
   // The first H1 is the page title, shown by the page itself.
-  const tokens = marked.lexer(md).filter((t) => !(t.type === "heading" && (t as Tokens.Heading).depth === 1))
+  const tokens = osGroups(marked.lexer(md).filter((t) => !(t.type === "heading" && (t as Tokens.Heading).depth === 1)))
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm leading-relaxed text-pretty text-foreground/90 [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em] [&_code]:[overflow-wrap:anywhere] [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:[overflow-wrap:normal] [&_strong]:font-semibold [&_strong]:text-foreground">
       {tokens.map(block)}

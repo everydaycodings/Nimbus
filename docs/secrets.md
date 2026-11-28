@@ -106,7 +106,7 @@ nimbus push run --env production
 
 `ssh cert`, `dynamic` and `kms` work the same in `nimbus.sh`. `share`, `webhooks` and `push` are in the Node CLI and the Go binary. Details for each are in [SSH](#ssh), [Dynamic secrets, KMS and share links](#dynamic-secrets-kms-and-share-links), [Webhooks](#webhooks) and [Server push over SSH](#server-push-over-ssh).
 
-Environment variables, config files and exit codes are listed in the [command line guide](cli.md#settings-and-exit-codes).
+Environment variables, config files and exit codes are listed in the [command line reference](cli/reference.md#account-and-settings).
 
 ## Machine tokens
 
