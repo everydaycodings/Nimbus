@@ -154,7 +154,8 @@ gitRuns.on("failed", (job, e) =>
 )
 
 // Media Converter: ffmpeg and sharp are heavy, so the admin's setting (Admin → More tools) says how many run at once.
-await convertBoot()
+// Only the worker that runs conversions may fail the ones left "running" by its own restart.
+if (takes(queues, CONVERT_QUEUE)) await convertBoot()
 const [{ convertN }] = await sql`select convert_concurrency as "convertN" from settings`
 const converts = new Worker(CONVERT_QUEUE, (job) => convert(job.data.jobId), {
   connection: workerConnection(),
@@ -397,7 +398,8 @@ async function index() {
       await stackMisses().catch((e: Error) => console.error(`stack sweep: ${e.message}`))
       await docsSweep().catch((e: Error) => console.error(`documents sweep: ${e.message}`))
       await transcodeMisses()
-      if (takes(queues, SCAN_QUEUE)) await scanMisses().catch((e: Error) => console.error(`scan sweep: ${e.message}`))
+      // Only queues work, so it runs here even when another worker takes the scan queue.
+      await scanMisses().catch((e: Error) => console.error(`scan sweep: ${e.message}`))
       // Admin → System: how many derive jobs run at once.
       const [{ n }] =
         await indexSql`select derive_concurrency as n from settings`

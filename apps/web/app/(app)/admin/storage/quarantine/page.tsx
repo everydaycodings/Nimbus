@@ -47,12 +47,18 @@ export default async function QuarantinePage() {
                       Not a virus
                     </SubmitButton>
                   </form>
-                  <ConfirmButton
-                    action={deleteQuarantined.bind(null, f.kind, f.id)}
-                    label="Delete forever"
-                    title={`Delete “${f.name}” forever?`}
-                    message="The file is removed for good, with its versions if it is the current one. This can't be undone."
-                  />
+                  {f.library ? (
+                    <span className="max-w-56 text-sm text-pretty text-muted-foreground">
+                      In a library: delete it on the server&apos;s disk. It stays locked here until then.
+                    </span>
+                  ) : (
+                    <ConfirmButton
+                      action={deleteQuarantined.bind(null, f.kind, f.id)}
+                      label="Delete forever"
+                      title={`Delete “${f.name}” forever?`}
+                      message="The file is removed for good, with its versions if it is the current one. This can't be undone."
+                    />
+                  )}
                 </div>
               </li>
             ))}

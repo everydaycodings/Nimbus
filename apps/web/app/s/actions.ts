@@ -69,11 +69,11 @@ export async function linkLive(token: string, id: string): Promise<string | null
   if (t.startsWith("t:")) return null
   if (t.startsWith("a:")) {
     const link = await openAlbumLink(t.slice(2))
-    return link && (await albumNode(link, String(id)))?.key ? liveClip(String(id)) : null
+    return link && (await albumNode(link, String(id)))?.key ? liveClip(String(id), true) : null
   }
   const link = await openLink(t)
   const node = link?.allowView ? await linkNode(link, String(id)) : null
-  return node?.kind === "file" && node.key ? liveClip(node.id) : null
+  return node?.kind === "file" && node.key ? liveClip(node.id, true) : null
 }
 
 // `quality`: a video's ready data-saver copy under the same link checks, else the original.

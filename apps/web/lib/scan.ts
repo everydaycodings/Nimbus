@@ -53,12 +53,14 @@ export type Quarantined = {
   virus: string
   at: Date | null
   path: string
+  // In an external library: the bytes are the server's disk file, which Nimbus never deletes.
+  library?: boolean
 }
 
 // Every infected file, newest first: versions of files, and files in transfers.
 export async function quarantined(): Promise<Quarantined[]> {
   const files = await db
-    .select({ id: fileVersions.id, name: nodes.name, owner: user.name, virus: fileVersions.scanVirus, at: fileVersions.scannedAt, parentId: nodes.parentId })
+    .select({ id: fileVersions.id, name: nodes.name, owner: user.name, virus: fileVersions.scanVirus, at: fileVersions.scannedAt, parentId: nodes.parentId, library: sql<boolean>`${nodes.libraryId} is not null` })
     .from(fileVersions)
     .innerJoin(nodes, eq(nodes.id, fileVersions.nodeId))
     .innerJoin(user, eq(user.id, nodes.ownerId))
@@ -79,6 +81,7 @@ export async function quarantined(): Promise<Quarantined[]> {
         virus: f.virus ?? "unknown",
         at: f.at,
         path: ["My files", ...(f.parentId ? (await getPath(f.parentId)).map((p) => p.name) : [])].join(" / "),
+        library: f.library,
       }))
     )),
     ...sent.map((f) => ({ id: f.id, kind: "transfer" as const, name: f.name, owner: f.owner, virus: f.virus ?? "unknown", at: f.at, path: "Transfer" })),
@@ -110,11 +113,12 @@ export async function destroy(kind: "file" | "transfer", id: string) {
     return row?.name
   }
   const [v] = await db
-    .select({ id: fileVersions.id, nodeId: fileVersions.nodeId, key: fileVersions.s3Key, name: nodes.name, current: sql<boolean>`${fileVersions.id} = ${nodes.currentVersionId}` })
+    .select({ id: fileVersions.id, nodeId: fileVersions.nodeId, key: fileVersions.s3Key, name: nodes.name, current: sql<boolean>`${fileVersions.id} = ${nodes.currentVersionId}`, library: nodes.libraryId })
     .from(fileVersions)
     .innerJoin(nodes, eq(nodes.id, fileVersions.nodeId))
     .where(and(eq(fileVersions.id, id), eq(fileVersions.scanState, "infected")))
-  if (!v) return undefined
+  // A library file can only be removed on the server's disk; it stays locked here until then.
+  if (!v || v.library) return undefined
   if (v.current) await deleteNodes(eq(nodes.id, v.nodeId))
   else {
     await db.delete(fileVersions).where(eq(fileVersions.id, v.id))
@@ -126,12 +130,18 @@ export async function destroy(kind: "file" | "transfer", id: string) {
 // Daily: infected files nobody has dealt with in 30 days are deleted for good.
 export async function purgeQuarantine() {
   const old = await db.execute<{ id: string; kind: "file" | "transfer" }>(sql`
-    select id, 'file' as kind from file_versions where scan_state = 'infected' and scanned_at < now() - interval '30 days'
+    select v.id, 'file' as kind from file_versions v join nodes n on n.id = v.node_id
+    where v.scan_state = 'infected' and v.scanned_at < now() - interval '30 days' and n.library_id is null
     union all
     select id, 'transfer' from transfer_files where scan_state = 'infected' and scanned_at < now() - interval '30 days'`)
+  // One that won't go (a row that changed under it, say) mustn't keep the rest from being purged.
   for (const o of old) {
-    const name = await destroy(o.kind, o.id)
-    if (name) await auditAs(SCANNER, "quarantine_purge", `${name}: deleted after 30 days`)
+    try {
+      const name = await destroy(o.kind, o.id)
+      if (name) await auditAs(SCANNER, "quarantine_purge", `${name}: deleted after 30 days`)
+    } catch (e) {
+      console.error(`quarantine purge ${o.kind} ${o.id}: ${(e as Error).message}`)
+    }
   }
 }
 

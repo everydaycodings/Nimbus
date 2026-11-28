@@ -10,22 +10,31 @@ import { db } from "@/lib/db"
 import { nodes } from "@/lib/db/schema"
 import { UUID, openableFile, photoItems } from "@/lib/files"
 import { presignGet } from "@/lib/s3"
+import { publicBlock } from "@/lib/scan-rules"
+import type { ScanState } from "@nimbus/shared/scan"
+import { getSettings } from "@/lib/signup"
 import type { Me } from "@/lib/session"
 import { NOT_ALLOWED, cleanIds, trashAs, type Result } from "@/lib/tree-ops"
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 // A short-lived URL for the clip of a Live Photo (its paired video) or a Motion Photo (the one the worker took out),
-// or null. The caller has checked the viewer may open the still. An infected video is never served.
-export async function liveClip(id: string) {
+// or null. The caller has checked the viewer may open the still. An infected video is never served; for a public
+// link (`pub`) the paired video must pass the same check as any shared file (clean while scanning is on). A Motion
+// clip comes out of the still's own bytes, which the link has already checked.
+export async function liveClip(id: string, pub = false) {
   if (!UUID.test(id)) return null
-  const [r] = await db.execute<{ key: string | null; motion: string | null }>(sql`
-    select (select l.s3_key from nodes l join file_versions lv on lv.id = l.current_version_id
-        where l.live_of_id = n.id and l.trashed_at is null and lv.scan_state is distinct from 'infected' limit 1) as key,
-      nullif(v.motion_key, '') as motion
-    from nodes n join file_versions v on v.id = n.current_version_id where n.id = ${id}`)
-  const key = r?.key ?? r?.motion
-  return key ? presignGet(key, "live.mp4", { inline: true, type: r.key ? undefined : "video/mp4" }) : null
+  const [r] = await db.execute<{ key: string | null; scan: ScanState | null; motion: string | null }>(sql`
+    select lv.key, lv.scan, nullif(v.motion_key, '') as motion
+    from nodes n join file_versions v on v.id = n.current_version_id
+    left join lateral (
+      select l.s3_key as key, lv.scan_state as scan from nodes l join file_versions lv on lv.id = l.current_version_id
+      where l.live_of_id = n.id and l.trashed_at is null and lv.scan_state is distinct from 'infected' limit 1) lv on true
+    where n.id = ${id}`)
+  if (!r) return null
+  const video = r.key && (!pub || !publicBlock(r.scan, (await getSettings()).avEnabled)) ? r.key : null
+  const key = video ?? r.motion
+  return key ? presignGet(key, "live.mp4", { inline: true, type: key === r.key ? undefined : "video/mp4" }) : null
 }
 
 export async function liveUrl(me: Me, id: string) {

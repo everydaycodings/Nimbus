@@ -593,6 +593,7 @@ export async function offerOwnership(
   const a = await accessOne(me.id, nodeId)
   if (a?.role !== "owner" || a.trashed)
     return { error: "Only the owner can hand this over." }
+  if (a.readOnly) return { error: "Files in a library can't be handed over. An admin can give the library to someone else." }
   const [to] = await db
     .select({ id: user.id, status: user.status })
     .from(user)
