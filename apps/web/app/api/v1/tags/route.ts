@@ -1,12 +1,12 @@
 import { z } from "zod"
 
-import { done, json, uuid, withMember } from "@/lib/api"
+import { done, json, uuid, withFiles, withMember } from "@/lib/api"
 import { TAG_COLORS } from "@/lib/db/schema"
 import { listTags } from "@/lib/files"
 import * as svc from "@/lib/services/files"
 
-export const GET = () =>
-  withMember(async (me) => Response.json({ tags: await listTags(me.id) }))
+export const GET = (req: Request) =>
+  withFiles(req, async (me) => Response.json({ tags: await listTags(me.id) }))
 
 // Makes a tag and, optionally, puts it on `applyTo` in one go.
 export const POST = (req: Request) =>

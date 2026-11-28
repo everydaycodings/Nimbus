@@ -1,4 +1,4 @@
-import { listResponse, withMember } from "@/lib/api"
+import { listResponse, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/search"
 import { browseItems, searchItems } from "@/lib/files"
 
@@ -10,7 +10,7 @@ const FILTERS = ["type", "modified", "size", "tag"]
 // ?found=name,text,speech,picture,comments limits where it looks. A filter
 // with no text lists everything that matches it, newest first ("all my PDFs").
 export const GET = (req: Request) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const sp = new URL(req.url).searchParams
     const q = sp.get("q") ?? ""
     if (sp.get("quick") === "1")

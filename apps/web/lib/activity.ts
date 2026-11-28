@@ -11,6 +11,7 @@ import {
 } from "@/lib/activity-rules"
 import { db } from "@/lib/db"
 import { activity, fileVersions, nodes, pointRestores, settings, user } from "@/lib/db/schema"
+import { publishEvent } from "@/lib/events"
 import { UUID } from "@/lib/file-rules"
 import { undoable } from "@/lib/point-restore-rules"
 
@@ -30,6 +31,13 @@ export async function record(rows: Row[]) {
   if (!rows.length) return
   try {
     await db.insert(activity).values(rows)
+    // Tell the owners' open GET /api/v1/files/events streams (the CLI's sync --watch).
+    // ponytail: writes that skip activity (WebDAV, S3 API, purge) aren't published; clients do a periodic full run.
+    const owners = await db
+      .selectDistinct({ id: nodes.ownerId })
+      .from(nodes)
+      .where(inArray(nodes.id, [...new Set(rows.map((r) => r.nodeId))]))
+    for (const o of owners) await publishEvent("files:" + o.id, "files")
   } catch (e) {
     console.error("[activity] couldn't record:", e)
   }

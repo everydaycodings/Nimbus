@@ -1,14 +1,14 @@
 import { z } from "zod"
 
-import { done, json, notFound, withMember } from "@/lib/api"
+import { done, json, notFound, withFiles, withMember } from "@/lib/api"
 import * as svc from "@/lib/services/shares"
 
 type Ctx = { params: Promise<{ id: string }> }
 
 // Who has access, the links, and what this server allows. 404 unless the
 // member may share the item.
-export const GET = (_: Request, { params }: Ctx) =>
-  withMember(async (me) => {
+export const GET = (req: Request, { params }: Ctx) =>
+  withFiles(req, async (me) => {
     const state = await svc.getShareState(me, (await params).id)
     return state ? Response.json(state) : notFound("That item")
   })

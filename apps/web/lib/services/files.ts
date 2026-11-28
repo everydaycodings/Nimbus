@@ -128,12 +128,13 @@ export async function restoreItems(me: Me, rawIds: string[]): Promise<Result> {
 export async function deleteForever(me: Me, rawIds: string[]) {
   const ids = cleanIds(rawIds)
   if (ids.length)
-    await deleteNodes(and(owned(me.id, ids), isNotNull(nodes.trashedAt)))
+    await deleteNodes(and(owned(me.id, ids), isNotNull(nodes.trashedAt), isNull(nodes.vaultId)))
   await checkStorage(me.id)
 }
 
+// My files' trash only: a Vault's trash is emptied from inside the Vault.
 export async function emptyTrash(me: Me) {
-  await deleteNodes(and(eq(nodes.ownerId, me.id), isNotNull(nodes.trashedAt)))
+  await deleteNodes(and(eq(nodes.ownerId, me.id), isNotNull(nodes.trashedAt), isNull(nodes.vaultId)))
   await checkStorage(me.id)
 }
 

@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { done, json, withMember } from "@/lib/api"
+import { done, json, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/uploads"
 
 type Ctx = { params: Promise<{ id: string }> }
@@ -9,7 +9,7 @@ const Patch = z.object({ note: z.string().optional(), keep: z.boolean().optional
 
 // Sets the note ("" clears it) and/or the keep-forever flag.
 export const PATCH = (req: Request, { params }: Ctx) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(req, Patch)
     if (b instanceof Response) return b
     const { id } = await params
@@ -21,5 +21,5 @@ export const PATCH = (req: Request, { params }: Ctx) =>
   })
 
 // Not the current version.
-export const DELETE = (_: Request, { params }: Ctx) =>
-  withMember(async (me) => done(await svc.deleteVersion(me, (await params).id)))
+export const DELETE = (req: Request, { params }: Ctx) =>
+  withFiles(req, async (me) => done(await svc.deleteVersion(me, (await params).id)))

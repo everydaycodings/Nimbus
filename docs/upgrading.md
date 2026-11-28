@@ -27,6 +27,8 @@ An `.env` from the first version of `setup.sh` (no `COMPOSE_PROFILES` line) is u
 
 Browser tabs left open from before the update fail with "This page couldn't load" (the log says `Failed to find Server Action`) until reloaded.
 
+The update that added `nimbus find`, `link`, `trash`, `transfer` and two-way sync to the command line signs out every command line sign-in once (migration `0076_cli_reauth`). Those sign-ins were approved under the old promise that the command line never deletes for good, and the new commands can. Run `nimbus login` again on each machine. Servers and CI jobs that use a `NIMBUS_TOKEN` from `nimbus login` need a new one. Secrets machine tokens (`nms_…`) are not affected.
+
 ## How migrations run
 
 Migrations are the SQL files in `apps/web/drizzle/`. They run on every start, before the app:

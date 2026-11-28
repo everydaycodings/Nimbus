@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { done, json, withMember } from "@/lib/api"
+import { done, json, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/shares"
 
 // New public link. Returns { id }; read its token and URL parts from the share state.
@@ -8,7 +8,7 @@ export const POST = (
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(
       req,
       z.object({

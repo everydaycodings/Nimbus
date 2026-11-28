@@ -148,6 +148,8 @@ export type Item = {
   /** Set on items in the shared-with-me list. */
   owner?: string
   ownerImage?: string | null
+  /** Trash list only: where it sat in My files ("Photos/2024/a.jpg"; a top-level item is just its name). */
+  trashedFrom?: string
   /** Current version id; thumbnails and previews are per version. */
   version: string | null
   /** Thumbnail revision: null until one is made, "" when it couldn't be. */
@@ -245,6 +247,8 @@ export type FileTextStatus = {
 }
 
 export type Hit = Item & {
+  /** Search hits in my own files: the path relative to My files, "Photos/2024/a.jpg". Missing on shared hits. */
+  path?: string
   /** The folder it's in as I know it, "My files" or "Shared with me". */
   where: string
   byName: boolean

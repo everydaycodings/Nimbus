@@ -494,7 +494,24 @@ async function withAccess(viewer: string, rows: Row[]) {
   })
 }
 
+// Each item's path relative to My files, names joined with "/", item last: id -> "Photos/2024/a.jpg".
+async function relPaths(ids: string[], ownerId: string) {
+  if (!ids.length) return new Map<string, string>()
+  const rows = await db.execute<{ leaf: string; path: string }>(sql`
+    with recursive up as (
+      select id as leaf, parent_id, name::text as path from nodes
+      where owner_id = ${ownerId} and id = any(${`{${ids.join(",")}}`}::uuid[])
+      union all
+      select up.leaf, n.parent_id, n.name || '/' || up.path
+      from up join nodes n on n.id = up.parent_id
+    )
+    select leaf, path from up where parent_id is null`)
+  return new Map(rows.map((r) => [r.leaf, r.path]))
+}
+
 export type Hit = Item & {
+  // Where it sits relative to My files ("Photos/2024/a.jpg"); only on my own files.
+  path?: string
   // The folder it's in, as the viewer knows it.
   where: string
   // Its name matched; otherwise only its text did.
@@ -547,10 +564,12 @@ export async function browseItems(viewer: string): Promise<Hit[]> {
         found.map((f) => f.id)
       )
     )
-  return (await withAccess(viewer, rows))
-    .sort((a, b) => order.get(a.id)!.i - order.get(b.id)!.i)
+  const items = (await withAccess(viewer, rows)).sort((a, b) => order.get(a.id)!.i - order.get(b.id)!.i)
+  const paths = await relPaths(items.map((i) => i.id), viewer)
+  return items
     .map((item) => ({
       ...item,
+      path: paths.get(item.id),
       where: order.get(item.id)!.where ?? "",
       byName: true,
       snippet: null,
@@ -795,6 +814,7 @@ export async function searchItems(
     where d.status <> 'dismissed' and (dn.owner_id = ${viewer} or d.status = 'confirmed')
       and d.node_id in (${sql.join(mixed.map((m) => sql`${m.id}`), sql`, `)})`) : [])
     docs.set(r.id, { type: r.type, sender: r.sender, amount: r.amount, currency: r.currency, date: r.date })
+  const paths = await relPaths(mixed.map((m) => m.id), viewer)
   return (await withAccess(viewer, rows))
     .sort((a, b) => rank.get(a.id)! - rank.get(b.id)!)
     .map((hit): Hit => {
@@ -804,6 +824,7 @@ export async function searchItems(
       if (!m)
         return {
           ...item,
+          path: paths.get(item.id),
           where: extraWhere.get(item.id) ?? "",
           byName: false,
           snippet: null,
@@ -815,6 +836,7 @@ export async function searchItems(
         }
       return {
         ...item,
+        path: paths.get(item.id),
         where: m.where ?? "",
         byName: m.by_name,
         snippet:
@@ -880,7 +902,8 @@ export async function listTrash(ownerId: string) {
       )
     )
     .orderBy(desc(nodes.trashedAt))
-  return rows.map(toItem)
+  const paths = await relPaths((rows as Row[]).map((r) => r.id), ownerId)
+  return (rows as Row[]).map((r) => ({ ...toItem(r), trashedFrom: paths.get(r.id) ?? r.name }))
 }
 
 export async function listShared(userId: string) {

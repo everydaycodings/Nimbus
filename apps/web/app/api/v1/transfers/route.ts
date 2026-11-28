@@ -1,11 +1,11 @@
 import { z } from "zod"
 
-import { done, json, uuid, withMember } from "@/lib/api"
+import { done, json, uuid, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/transfers"
 
 // My sent transfers, newest first, and what the admin allows.
-export const GET = () =>
-  withMember(async (me) =>
+export const GET = (req: Request) =>
+  withFiles(req, async (me) =>
     Response.json({
       transfers: await svc.listTransfers(me),
       options: await svc.transferOptions(),
@@ -15,7 +15,7 @@ export const GET = () =>
 // Starts a transfer as a draft, copying the Nimbus items in `nodeIds`. Add
 // device files with POST /transfers/{id}/files, then POST /transfers/{id}/finalise.
 export const POST = (req: Request) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(
       req,
       z.object({

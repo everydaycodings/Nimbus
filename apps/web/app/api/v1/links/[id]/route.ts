@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { done, json, withMember } from "@/lib/api"
+import { done, json, withFiles } from "@/lib/api"
 import * as svc from "@/lib/services/shares"
 
 type Ctx = { params: Promise<{ id: string }> }
@@ -24,11 +24,11 @@ const Patch = z.object({
 })
 
 export const PATCH = (req: Request, { params }: Ctx) =>
-  withMember(async (me) => {
+  withFiles(req, async (me) => {
     const b = await json(req, Patch)
     if (b instanceof Response) return b
     return done(await svc.updateLink(me, (await params).id, b))
   })
 
-export const DELETE = (_: Request, { params }: Ctx) =>
-  withMember(async (me) => done(await svc.deleteLink(me, (await params).id)))
+export const DELETE = (req: Request, { params }: Ctx) =>
+  withFiles(req, async (me) => done(await svc.deleteLink(me, (await params).id)))

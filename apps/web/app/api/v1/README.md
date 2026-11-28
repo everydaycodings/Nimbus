@@ -15,8 +15,11 @@ asks people on an older app to update.
   call below. OAuth/OIDC go through the browser and the `nimbus://` deep link
   (`@better-auth/expo`). Sign out with `POST /api/auth/sign-out`.
 - The command line (`nimbus login`, packages/cli) signs in with a device code and gets an `nmu_` token
-  with the `files` scope. Only `/uploads/*`, `/path`, `/tree`, `/files`, `/folders/{id}`,
-  `/items/trash`, `/items/move`, `PATCH /items/{id}` and `/items/{id}/preview` accept it
+  with the `files` scope. Only `/uploads/*`, `/path`, `/tree`, `/files`, `/files/events`, `/folders/{id}`,
+  `/items/trash`, `/items/move`, `PATCH /items/{id}`, `/items/{id}/preview`, `GET /search`, `GET /tags`,
+  `GET /trash`, `/trash/empty`, `/items/restore`, `/items/delete`, `/items/{id}/versions`, `/versions/{id}`
+  (PATCH, DELETE), `/versions/{id}/current`, `POST /items/{id}/links`, `GET /items/{id}/shares`,
+  `/links/{id}` (PATCH, DELETE), `/links/{id}/events`, `GET /storage`, `GET /shared` and `/transfers/*` accept it
   (as `Authorization: Bearer nmu_…`); every other route answers 401.
 - Every route except `GET /instance` needs a token. **401** `signed-out`: no or
   expired token. **403** `gated`: the account must finish a step first (temporary
@@ -84,9 +87,9 @@ nothing to return answers `200 {}`.
 | GET | `/photos` | `?limit=` (1-1000, 500), `?cursor=`, `?partner=0`, `?minRating=1-5`, `?place=<placeId>`, `?sort=rating` (the last three: my own photos only; best rated first pages by offset, so `nextCursor` is a number) | `PhotosResponse` (my images and videos plus my partner's, marked `fromPartner` with `owner` their name, unless they're hidden or `partner=0`; not Vault or trashed, newest `takenAt` first) |
 | GET | `/starred` | `ListQuery` | `ListResponse` |
 | GET | `/shared` | `?by=me` for shared-by-me, `ListQuery` | `ListResponse` |
-| GET | `/trash` | `ListQuery` | `TrashResponse` (adds `retentionDays`) |
+| GET | `/trash` | `ListQuery` | `TrashResponse` (adds `retentionDays`; each item has `trashedFrom`, its path relative to My files when it was trashed, e.g. `Photos/2024/a.jpg`, or just its name at the top level) |
 | GET | `/tags/{tagId}` | `ListQuery` | `TagResponse` (items with that tag) |
-| GET | `/search` | `?q=`, `ListQuery`. With a filter and no `q`: everything I can see that matches, newest first. Matches comment text too; `has:comments` in `q` keeps files with comments (alone: all of them) | `SearchResponse` (`Hit`: adds `where`, `byName`, `snippet`, `inComment` when the snippet is from a comment) |
+| GET | `/search` | `?q=`, `ListQuery`. With a filter and no `q`: everything I can see that matches, newest first. Matches comment text too; `has:comments` in `q` keeps files with comments (alone: all of them) | `SearchResponse` (`Hit`: adds `where`, `byName`, `snippet`, `inComment` when the snippet is from a comment, and `path` (relative to My files, e.g. `Photos/2024/a.jpg`) on my own files; shared hits have `owner` and no `path`) |
 | GET | `/search?q=&quick=1` | | `QuickSearchResponse` (12 hits) |
 | GET | `/search/langs` | | `OcrLangsResponse` |
 | PUT | `/items/{id}/content` | `SaveContentRequest` (search text the app extracted) | `{}` |
@@ -132,6 +135,7 @@ nothing to return answers `200 {}`.
 | **Comments** (files, not folders or Vault) | | | |
 | GET | `/files/{id}/comments` | | `CommentsResponse` (threads oldest first; 404 if I can't open it) |
 | POST | `/files/{id}/comments` | `NewComment` (`parentId` for a reply; `atSeconds`/`page` anchors on a new thread) | `{id}` |
+| GET | `/files/events` | SSE; CLI token ok | `event: files` whenever one of my files changes (upload, version, rename, move, trash, restore); rescan. Writes that skip the activity log (WebDAV, S3 API, purge) send nothing |
 | GET | `/files/{id}/comments/events` | SSE | `event: comment` on any change; refetch |
 | PATCH | `/comments/{id}` | `CommentPatch`: `body` (my own) or `resolved` (owner, editors, thread starter) | `{}` |
 | DELETE | `/comments/{id}` | mine; owner and editors: anyone's. A first comment with replies stays as a stub (`body: null`) | `{}` |
@@ -371,6 +375,11 @@ token). It sends `retry: 10000`, then `event: notification` with `data: {"id":"<
 whenever the bell gets a new row (fetch `GET /notifications` for the text), and a
 `: ping` comment every 25 seconds. The Android app's "Instant notifications" keeps
 one open per account. Fans out through Redis channel `events:<userId>`.
+
+`GET /files/events` is the same kind of stream for file changes (bearer token or a CLI `nmu_`
+token with the `files` scope): `event: files` with no useful data whenever the activity log gets a row
+for one of the caller's files. Clients rescan on it and also do a periodic full run, because WebDAV,
+S3 API and purge writes aren't published. Redis channel `events:files:<userId>`.
 
 ## Android APK (not under /api/v1)
 
