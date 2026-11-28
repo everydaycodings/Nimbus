@@ -100,7 +100,7 @@ Access: files, secrets.
 - **Files** is always there while the command line is on.
 - **Secrets** is there only when Secrets is turned on for the server. If an admin turns it on later, run `nimbus login` again.
 
-`nimbus whoami` shows who you are and `nimbus logout` signs the terminal out. The devices signed in as you are listed here, each with a Sign out button:
+`nimbus whoami` shows who you are and `nimbus logout` signs the terminal out. The devices signed in as you are listed here and in **Account → Command line**, each with a Sign out button:
 
 <!-- app:devices -->
 
@@ -279,7 +279,16 @@ Files: `~/.config/nimbus/config.json` holds the server and token (written by `lo
 
 ### Update and remove
 
-Run the install line again to update. To remove: `nimbus logout`, then delete the `nimbus` file (`which nimbus` shows where it is) and `~/.config/nimbus`. With npm: `npm uninstall -g @nimbus/cli`.
+```bash
+nimbus update               # the latest nimbus from your server, in place
+nimbus uninstall            # signs out, then removes nimbus and ~/.config/nimbus (asks first; --yes skips that)
+```
+
+`update` downloads from the server you signed in to (or `--server`, or `NIMBUS_SERVER`), never from one a project's `.nimbus.json` names. It works for every install form: the Go binary replaces itself, an npm install runs `npm install -g` again, and `nimbus.mjs` and `nimbus.sh` replace their own file. When the file sits in a folder you can't write to, like `/usr/local/bin`, run it with `sudo`.
+
+`nimbus.sh uninstall` deletes only the script. A sign-in that `nimbus login` saved stays until you run `nimbus logout` or sign it out in Account → Command line.
+
+On Windows, `nimbus uninstall` signs out and removes the settings, then tells you where `nimbus.exe` is: Windows doesn't let a running program delete itself.
 
 ## Build from source
 

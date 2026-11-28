@@ -154,6 +154,7 @@ Commands (identical in Node, Go and bash; output goes to stdout, one line per fi
 ## Downloads
 No token needed; `403` when an admin turned the CLI off, `404` when this server has no such build.
 - `GET /cli/download/nimbus-<linux|darwin|windows>-<amd64|arm64>[.exe]`: the Go binary.
+- `nimbus update` downloads the same build it is (`/cli/download/nimbus-<os>-<arch>`, `nimbus-cli.tgz` through `npm install -g`, `nimbus.mjs`, or `/api/v1/secrets/cli/nimbus.sh`) from `--server`, `NIMBUS_SERVER` or the saved server (never `.nimbus.json`) and replaces itself; no token needed. `nimbus uninstall [--yes]` asks, runs `logout`, removes the config folder and the program (`nimbus.sh` removes only itself). Both exit 1 on a failed download or a folder it can't write, 2 with no server.
 - `GET /cli/download/nimbus.mjs`: the Node CLI as one ESM file (Node 20+, no dependencies): `node nimbus.mjs whoami`.
 - `GET /cli/download/nimbus-cli.tgz`: the same as an npm package: `npm i -g https://host/api/v1/secrets/cli/download/nimbus-cli.tgz` puts `nimbus` on the PATH.
 - `GET /cli/nimbus.sh`: the bash client.

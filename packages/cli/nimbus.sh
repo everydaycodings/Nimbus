@@ -9,16 +9,17 @@
 #        nimbus.sh kms keys
 #        nimbus.sh upload PATH... [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
 #        nimbus.sh download REMOTE [LOCAL] | ls [REMOTE] | mkdir REMOTE | rm REMOTE | mv SRC DST | sync LOCALDIR REMOTEDIR [--dry-run] [--force]
+#        nimbus.sh update | uninstall [--yes]   (get the latest nimbus.sh from your server, or delete this file)
 # Env: NIMBUS_TOKEN (or ~/.config/nimbus/config.json from `nimbus login`), NIMBUS_SERVER, NIMBUS_PROJECT, NIMBUS_ENV.
 # ./.nimbus.json (from `nimbus init`) gives project, env, path and server when nothing else does.
 set -euo pipefail
 
 die() { echo "nimbus: $1" >&2; exit "${2:-1}"; }
 cmd=${1:-}
-if [ -n "$cmd" ]; then shift; else die "usage: nimbus.sh run|export|agent|ssh|dynamic|kms|upload|download|ls|mkdir|rm|mv|sync [options] (see the top of this file)" 2; fi
+if [ -n "$cmd" ]; then shift; else die "usage: nimbus.sh run|export|agent|ssh|dynamic|kms|upload|download|ls|mkdir|rm|mv|sync|update|uninstall [options] (see the top of this file)" 2; fi
 project=${NIMBUS_PROJECT:-}; env=${NIMBUS_ENV:-}; path=; fmt=
 out=; onchange=; interval=30; once=; principal=; ttl=; key=; prefix=DB_; infile=; text=; has_text=; context=; signature=; server_flag=
-to=; jobs=4; photos=; albums=; takeout=; dryrun=; force=
+to=; jobs=4; photos=; albums=; takeout=; dryrun=; force=; yes=
 pos=()
 opt() { # opt NAME VALUE
   case $1 in
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --) shift; break ;;
     --once) once=1 ;;
-    --photos) photos=1 ;; --album-per-folder) albums=1 ;; --takeout) takeout=1 ;; --dry-run) dryrun=1 ;; --force) force=1 ;;
+    --photos) photos=1 ;; --album-per-folder) albums=1 ;; --takeout) takeout=1 ;; --dry-run) dryrun=1 ;; --force) force=1 ;; --yes|-y) yes=1 ;;
     -j) [ $# -ge 2 ] || die "-j needs a value" 2; jobs=$2; shift ;;
     -j[0-9]*) jobs=${1#-j} ;;
     --*=*) opt "${1%%=*}" "${1#*=}" ;;
@@ -73,6 +74,33 @@ elif k=="yaml": [print(s["key"]+": "+json.dumps(s["value"],ensure_ascii=False)) 
   fi
 }
 cfgval() { [ -f "$cfg" ] && json "$1" <"$cfg" || true; }
+
+# update: the server is --server, NIMBUS_SERVER or the signed-in one, never a project's .nimbus.json.
+self_update() {
+  local server me tmp
+  server=${server_flag:-${NIMBUS_SERVER:-$(cfgval cfgserver)}}; server=${server%/}
+  [ -n "$server" ] || die "No server. Run \`nimbus login --server URL\` or set NIMBUS_SERVER." 2
+  me=$(realpath "$0")
+  tmp=$(mktemp "$(dirname "$me")/.nimbus-update-XXXXXX" 2>/dev/null) || die "Can't write to $(dirname "$me"). Run it again with sudo." 1
+  if ! curl -fsS -o "$tmp" "$server/api/v1/secrets/cli/nimbus.sh"; then rm -f "$tmp"; die "Download failed. Is the command line turned on for this server?" 1; fi
+  if ! bash -n "$tmp"; then rm -f "$tmp"; die "The downloaded nimbus.sh is broken; nothing was changed." 1; fi
+  chmod 755 "$tmp" && mv -f "$tmp" "$me" || { rm -f "$tmp"; die "Can't replace $me. Run it again with sudo." 1; }
+  echo "Updated nimbus.sh ($me)."
+}
+
+self_uninstall() {
+  local me a
+  me=$(realpath "$0")
+  if [ -z "$yes" ]; then
+    read -r -p "Remove nimbus.sh ($me)? [y/N] " a || a=
+    case ${a,,} in y|yes) ;; *) echo "Nothing was removed."; return ;; esac
+  fi
+  rm -f "$me" || die "Can't remove $me. Run it again with sudo." 1
+  echo "Removed $me. A sign-in saved by nimbus login stays until you run nimbus logout or sign it out in Account → Command line."
+}
+
+# Before the token check and .nimbus.json: neither needs a sign-in, and update must not follow a project's server.
+case $cmd in update) self_update; exit ;; uninstall) self_uninstall; exit ;; esac
 
 # jget FIELD: a top-level field, raw (strings as-is, others as JSON, missing as nothing).
 jget() {
@@ -758,5 +786,5 @@ case $cmd in
   mv) files_mv ;;
   sync) files_sync ;;
   __send) send_one "${pos[0]}" ;;
-  *) die "unknown command $cmd (run, export, agent, ssh, dynamic, kms, upload, download, ls, mkdir, rm, mv, sync)" 2 ;;
+  *) die "unknown command $cmd (run, export, agent, ssh, dynamic, kms, upload, download, ls, mkdir, rm, mv, sync, update, uninstall)" 2 ;;
 esac

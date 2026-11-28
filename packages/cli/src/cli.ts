@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process"
-import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createInterface } from "node:readline/promises"
 import { open } from "node:fs/promises"
 import { createHash, randomBytes } from "node:crypto"
 import { homedir, hostname, platform } from "node:os"
@@ -23,6 +24,8 @@ class Fail extends Error {
 
 const HELP = `nimbus <command>
   login [--server URL]   logout   whoami
+  update                 get the latest nimbus from your server
+  uninstall [--yes]      sign out and remove nimbus from this computer
   init [--project P --env E --path /]
   secrets [--plain]      list secrets (masked unless --plain)
   run [--env E] [--path /] -- <cmd...>
@@ -75,7 +78,7 @@ function saveConfig(c: Config) {
 const projectFile = ".nimbus.json"
 
 // ---- args -------------------------------------------------------------------
-const BOOL = new Set(["plain", "once", "help", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run", "force"])
+const BOOL = new Set(["plain", "once", "help", "yes", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run", "force"])
 function parse(argv: string[]) {
   const flags: Record<string, string> = {}
   const pos: string[] = []
@@ -1121,6 +1124,71 @@ async function syncCmd(flags: Record<string, string>, pos: string[]) {
   if (n.failed) process.exitCode = 1
 }
 
+// nimbus update / uninstall. This CLI is either an npm global install (…/node_modules/@nimbus/cli/dist/cli.js) or one
+// nimbus.mjs file. The server: --server, NIMBUS_SERVER or the signed-in one, never a project's .nimbus.json.
+function homeServer(flags: Record<string, string>) {
+  const s = (flags.server || process.env.NIMBUS_SERVER || readJson<Config>(configFile()).server || "").replace(/\/+$/, "")
+  if (!s) throw new Fail("No server. Run `nimbus login --server URL` or set NIMBUS_SERVER.", 2)
+  return s
+}
+
+function installed() {
+  const file = realpathSync(process.argv[1])
+  if (file.endsWith(".ts")) throw new Fail("This is a source checkout: update it with git pull.", 2)
+  return { file, npm: /[\\/]node_modules[\\/]@nimbus[\\/]cli[\\/]/.test(file) }
+}
+
+const npmRun = (args: string[]) =>
+  new Promise<void>((ok, bad) =>
+    spawn(platform() === "win32" ? "npm.cmd" : "npm", args, { stdio: "inherit", shell: platform() === "win32" })
+      .on("error", bad)
+      .on("exit", (code) => (code ? bad(new Fail(`npm ${args[0]} failed. Run it again with sudo, or install again.`, 1)) : ok()))
+  )
+
+async function update(flags: Record<string, string>) {
+  const server = homeServer(flags)
+  const me = installed()
+  if (me.npm) {
+    await npmRun(["install", "-g", `${server}/cli/download/nimbus-cli.tgz`])
+    console.log(`Updated nimbus (${me.file}).`)
+    return
+  }
+  const res = await fetch(`${server}/cli/download/nimbus.mjs`).catch((e) => {
+    throw new Fail(`Couldn't reach ${server}: ${(e as Error).message}`, 1)
+  })
+  if (!res.ok) throw new Fail(`Download failed (HTTP ${res.status}). Is the command line turned on for this server?`, 1)
+  const tmp = join(dirname(me.file), `.nimbus-update-${randomBytes(4).toString("hex")}`)
+  try {
+    writeFileSync(tmp, Buffer.from(await res.arrayBuffer()))
+    chmodSync(tmp, 0o755)
+    renameSync(tmp, me.file)
+  } catch {
+    rmSync(tmp, { force: true })
+    throw new Fail(`Can't replace ${me.file}. Run it again with sudo, or install again.`, 1)
+  }
+  console.log(`Updated nimbus (${me.file}).`)
+}
+
+async function uninstall(flags: Record<string, string>) {
+  const me = installed()
+  if (!flags.yes) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    const a = (await rl.question(`Sign out and remove nimbus (${me.file}) and its settings (${configDir()})? [y/N] `)).trim().toLowerCase()
+    rl.close()
+    if (a !== "y" && a !== "yes") return console.log("Nothing was removed.")
+  }
+  await logout()
+  rmSync(configDir(), { recursive: true, force: true })
+  if (me.npm) await npmRun(["uninstall", "-g", "@nimbus/cli"])
+  else
+    try {
+      rmSync(me.file)
+    } catch (e) {
+      throw new Fail(`Can't remove ${me.file}: ${(e as Error).message}. Run it again with sudo.`, 1)
+    }
+  console.log(`Removed ${me.npm ? "@nimbus/cli" : me.file} and ${configDir()}.`)
+}
+
 async function main() {
   // -j N (or -jN) is --jobs N.
   const argv = process.argv.slice(2).flatMap((a) => (a === "-j" ? ["--jobs"] : /^-j\d+$/.test(a) ? ["--jobs", a.slice(2)] : [a]))
@@ -1130,6 +1198,8 @@ async function main() {
   switch (cmd) {
     case "login": return login(flags)
     case "logout": return logout()
+    case "update": return update(flags)
+    case "uninstall": return uninstall(flags)
     case "whoami": return whoami(flags)
     case "init": return init(flags)
     case "secrets": return secrets(flags)

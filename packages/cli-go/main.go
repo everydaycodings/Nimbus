@@ -50,6 +50,8 @@ func failf(code int, f string, a ...any) fail { return fail{fmt.Sprintf(f, a...)
 
 const help = `nimbus <command>
   login [--server URL]   logout   whoami
+  update                 get the latest nimbus from your server
+  uninstall [--yes]      sign out and remove nimbus from this computer
   init [--project P --env E --path /]
   secrets [--plain]      list secrets (masked unless --plain)
   run [--env E] [--path /] -- <cmd...>
@@ -79,7 +81,7 @@ Files (sign in with nimbus login; every command works in the Node, Go and bash c
                                               (the whole of My files, "/", only with --force)
 Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
 
-var boolFlags = map[string]bool{"plain": true, "once": true, "help": true}
+var boolFlags = map[string]bool{"plain": true, "once": true, "help": true, "yes": true}
 
 func parse(argv []string) (flags map[string]string, pos, rest []string) {
 	flags = map[string]string{}
@@ -851,6 +853,10 @@ func main() {
 		err = login(flags)
 	case "logout":
 		err = logout()
+	case "update":
+		err = updateCmd(flags)
+	case "uninstall":
+		err = uninstallCmd(flags)
 	case "whoami":
 		err = whoami(flags)
 	case "init":

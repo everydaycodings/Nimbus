@@ -112,13 +112,13 @@ export function Downloads({ binaries }: { binaries: Bin[] }) {
   )
 }
 
-// Devices where `nimbus login` is signed in as you.
-export function Devices({ tokens }: { tokens: Tok[] }) {
+// Devices where `nimbus login` is signed in as you. `heading`: false where a card already titles the list (Account).
+export function Devices({ tokens, heading = true }: { tokens: Tok[]; heading?: boolean }) {
   const router = useRouter()
   const [drop, setDrop] = useState<Tok | null>(null)
   return (
     <section className="flex flex-col gap-2" aria-label="Signed-in devices">
-      <h4 className="text-sm font-semibold">Signed-in devices</h4>
+      {heading && <h4 className="text-sm font-semibold">Signed-in devices</h4>}
       {tokens.length ? (
         <ul className="flex flex-col divide-y rounded-xl border">
           {tokens.map((t) => (
@@ -127,7 +127,7 @@ export function Devices({ tokens }: { tokens: Tok[] }) {
               <div className="min-w-0 flex-1 basis-48">
                 <p className="truncate text-sm font-medium">{t.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  Signed in {when(t.createdAt)} · {(t.scopes ?? ["secrets"]).join(" + ")} · {t.lastUsedAt ? `last used ${when(t.lastUsedAt)}${t.lastIp ? ` from ${t.lastIp}` : ""}` : "never used"}
+                  Signed in {when(t.createdAt)} · {(t.scopes ?? ["secrets"]).join(" + ")} · {t.lastUsedAt ? `last used ${when(t.lastUsedAt)}${t.lastIp ? ` from ${t.lastIp.replace(/^::ffff:/, "")}` : ""}` : "never used"}
                 </p>
               </div>
               <Button variant="outline" size="sm" aria-label={`Sign out ${t.name}`} onClick={() => setDrop(t)}>

@@ -16,6 +16,7 @@ import { FaceGrouping } from "@/components/face-grouping"
 import { PartnerSettings } from "@/components/partner-settings"
 import { AddPasskey, PasskeyList } from "@/components/passkeys"
 import { PasswordForm } from "@/components/password-form"
+import { Devices } from "@/components/secrets/device-panel"
 import { SignInMethods } from "@/components/sign-in-methods"
 import { buttonVariants } from "@/components/ui/button"
 import { SubmitButton } from "@/components/submit-button"
@@ -46,6 +47,7 @@ import { OIDC_ID, getOidcConfig } from "@/lib/oidc"
 import { deviceAccounts, getSession, isAdmin } from "@/lib/session"
 import { getPartners } from "@/lib/services/partners"
 import { listPhones } from "@/lib/services/phone-backup"
+import { listCliTokens, tokenPolicy } from "@/lib/secrets/tokens"
 import { getSettings } from "@/lib/signup"
 import { setNotificationPrefs, setVaultLock } from "./actions"
 
@@ -126,6 +128,7 @@ export default async function AccountPage() {
   const partner = await getPartners(me)
   const ai = await aiFlags(me.id)
   const phones = await listPhones(me)
+  const [cliPolicy, cliTokens] = await Promise.all([tokenPolicy(), listCliTokens(me.id)])
   const { require2fa, multiAccount } = settings
   const day = (d: Date) =>
     d.toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" })
@@ -427,6 +430,25 @@ export default async function AccountPage() {
                 lastIp: a.lastIp,
               }))}
             />
+          </CardContent>
+        </Card>
+      )}
+
+      {(cliPolicy.cli || cliTokens.length > 0) && (
+        <Card id="command-line" className="scroll-mt-20">
+          <CardHeader>
+            <CardTitle className="text-base">Command line</CardTitle>
+            <CardDescription>
+              Terminals signed in as you with <code className="font-mono text-[0.85em]">nimbus login</code>. Signing one out stops
+              its token at once. Install and commands are on the{" "}
+              <Link href="/cli" className="underline underline-offset-4 hover:text-foreground">
+                Command line
+              </Link>{" "}
+              page.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Devices tokens={cliTokens} heading={false} />
           </CardContent>
         </Card>
       )}
