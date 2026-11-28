@@ -100,7 +100,7 @@ export async function trashItems(me: Me, rawIds: string[], photos?: { all?: bool
 
 // One transaction per item, so a name clash on one doesn't hold back the rest.
 export async function restoreItems(me: Me, rawIds: string[]): Promise<Result> {
-  const ids = await withTrashed(rawIds)
+  const ids = await withTrashed(me.id, rawIds)
   // Editors can undo their own trashing.
   const owner = await ownerIfAll(me.id, ids, "editor", { trashed: true })
   if (!owner) return { error: NOT_ALLOWED }

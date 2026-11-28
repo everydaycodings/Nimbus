@@ -63,10 +63,12 @@ export function StackStrip({ stackId, shownId, bottom, onShow }: { stackId: stri
           </Pressable>
         )}
       />
-      <View style={{ gap: 2 }}>
-        <Button variant="text" label="Make cover" disabled={busy || shownId === cover} onPress={() => change(() => api.patch(`/stacks/${stackId}`, { coverNodeId: shownId }), "Cover changed.")} />
-        <Button variant="text" label="Unstack" disabled={busy} onPress={() => change(() => api.del(`/stacks/${stackId}`), "Stack taken apart.")} />
-      </View>
+      {stack.data.mine !== false && (
+        <View style={{ gap: 2 }}>
+          <Button variant="text" label="Make cover" disabled={busy || shownId === cover} onPress={() => change(() => api.patch(`/stacks/${stackId}`, { coverNodeId: shownId }), "Cover changed.")} />
+          <Button variant="text" label="Unstack" disabled={busy} onPress={() => change(() => api.del(`/stacks/${stackId}`), "Stack taken apart.")} />
+        </View>
+      )}
     </View>
   )
 }

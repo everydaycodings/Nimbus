@@ -13,7 +13,8 @@ export type XmpMeta = {
   description: string | null
 }
 
-const list = (v: unknown) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]).map((x) => String(x).trim()).filter(Boolean)
+// No NUL: Postgres text refuses it.
+const list = (v: unknown) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]).map((x) => String(x).replace(/\0/g, "").trim()).filter(Boolean)
 
 // exiftool -j -n output for one .xmp file. Dates are wall-clock times with an optional "+05:30" (kept as if UTC, like EXIF).
 export function parseXmp(json: string): XmpMeta {

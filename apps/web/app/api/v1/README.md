@@ -149,7 +149,7 @@ nothing to return answers `200 {}`.
 | GET | `/photos/places` | `?bbox=west,south,east,north`; `?items=1` for the photos inside the box (200 newest) | `PlacesResponse` or `PlacesItemsResponse` (my own photos' locations only) |
 | GET | `/photos/places/cities` | | `CitiesResponse` (my photos by country, then city, with counts and a cover; photos of one city: `GET /photos?place=<placeId>`) |
 | GET | `/photos/trips` | | `TripsResponse` (runs of 15+ photos in one city away from home within 14 days; `ids` go to `POST /albums`) |
-| PATCH | `/photos/meta` | `PhotoMetaRequest`: `ids`, `takenAt` or `shiftMinutes`, `tzOffset`, `lat` + `lng` or `clearLocation`, `rating` (0 clears) | `PhotoMetaResponse` (my own photos only; the edit wins over EXIF, .xmp and sidecars) |
+| PATCH | `/photos/meta` | `PhotoMetaRequest`: `ids`, `takenAt` or `shiftMinutes`, `tzOffset` (null clears), `lat` + `lng` or `clearLocation`, `rating` (0 clears), `description` (null clears) | `PhotoMetaResponse` (my own photos only; the edit wins over EXIF, .xmp and sidecars) |
 | GET | `/photos/smart/{group}` | group: `screenshots`, `documents`, `receipts`, `videos`; `?limit=`, `?cursor=` | `PhotosResponse` (404 for another group) |
 | GET | `/albums` | | `AlbumsResponse` (mine and shared with me) |
 | POST | `/albums` | `NewAlbum` (`nodeIds`: my own photos to start with) | `{id}` |

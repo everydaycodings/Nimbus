@@ -295,7 +295,8 @@ export type PhotoMeta = {
   place: { city: string; admin1: string | null; country: string } | null
 }
 /** `PATCH /photos/meta` (owner only, my own photos): one of `takenAt` (ISO, wall-clock as UTC) or `shiftMinutes`; `tzOffset`
- * minutes; `lat` + `lng` or `clearLocation`; `rating` 1-5 (0 clears). Answers { updated }. */
+ * minutes (null clears); `lat` + `lng` or `clearLocation`; `rating` 1-5 (0 clears); `description` (null or "" clears).
+ * Answers { updated }. */
 export type PhotoMetaRequest = {
   ids: string[]
   takenAt?: string
@@ -305,6 +306,7 @@ export type PhotoMetaRequest = {
   lng?: number
   clearLocation?: boolean
   rating?: number
+  description?: string | null
 }
 export type PhotoMetaResponse = { updated: number }
 /** `GET /photos/places/cities`: my photos by country, then city (biggest first); `cover` is the newest photo there.
@@ -944,8 +946,8 @@ export type PhotoItem = Item & {
   stackId?: string | null
   stackCount?: number
 }
-/** `GET /stacks/{id}`: the photos of a stack, first taken first, and the cover's id. */
-export type StackResponse = { items: PhotoItem[]; cover: string | null }
+/** `GET /stacks/{id}`: the photos of a stack, first taken first, and the cover's id. `mine` false: a partner's stack (read-only). */
+export type StackResponse = { items: PhotoItem[]; cover: string | null; mine?: boolean }
 /** `GET /photos?limit=&cursor=&partner=`: newest taken first. `total` counts every page. */
 export type PhotosResponse = { items: PhotoItem[]; total: number; nextCursor: string | null }
 

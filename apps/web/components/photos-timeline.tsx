@@ -147,7 +147,8 @@ export function PhotosTimeline({
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [zoom, setZoom] = useState(1)
-  const [open, setOpen] = useState<number | null>(null)
+  // The photo open in the viewer, by id: `items` shifts as months load around it.
+  const [openId, setOpenId] = useState<string | null>(null)
   const [start, setStart] = useState<PlaceStart | undefined>()
   const [details, setDetails] = useState<PhotoItem | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -161,7 +162,7 @@ export function PhotosTimeline({
   const [busy, setBusy] = useState(false)
   // A Live tile under the mouse plays its clip; a stack being viewed: its photos, the cover and the one shown.
   const [hover, setHover] = useState<string | null>(null)
-  const [stack, setStack] = useState<{ id: string; items: PhotoItem[]; cover: string | null } | null>(null)
+  const [stack, setStack] = useState<{ id: string; items: PhotoItem[]; cover: string | null; mine?: boolean } | null>(null)
   const [member, setMember] = useState<{ cell: string; id: string } | null>(null)
   const [trashing, setTrashing] = useState(false)
   // The scrubber (all photos only): every month's count up front, and a month's photos are fetched when it
@@ -176,6 +177,8 @@ export function PhotosTimeline({
   const fetching = useRef(new Set<string>())
   const scrub = !group && !person && !filtered && months.length >= 2
   const items = useMemo(() => (scrub ? all.filter((p) => done.has(utcMonth(p))) : all), [scrub, all, done])
+  const found = openId === null ? -1 : items.findIndex((p) => p.id === openId)
+  const open = found < 0 ? null : found
   const counts = useMemo(() => new Map(months.map((x) => [x.m, x.n])), [months])
   const sections = useMemo(() => {
     if (byRating) return [{ key: "rating", items: items as PhotoItem[] | null, n: undefined as number | undefined }]
@@ -187,12 +190,13 @@ export function PhotosTimeline({
   const rowH = (width - TILE_GAP * (ZOOMS[zoom] - 1)) / ZOOMS[zoom] + TILE_GAP
   const boxes = useMemo(() => monthLayout(months, ZOOMS[zoom], rowH, HEAD_H), [months, zoom, rowH])
 
-  // Months of a fetched run of the newest-first list are done, except the one the page cut off.
-  function finished(run: PhotoItem[], exhausted: boolean, n: Map<string, number>) {
+  // Months of a fetched run of the newest-first list are done, except the one the page cut off (and, loading month
+  // `upTo`, any newer one: the run started there, so it holds only part of those).
+  function finished(run: PhotoItem[], exhausted: boolean, n: Map<string, number>, upTo?: string) {
     const per = new Map<string, number>()
     for (const p of run) per.set(utcMonth(p), (per.get(utcMonth(p)) ?? 0) + 1)
     const cut = run.length ? utcMonth(run[run.length - 1]) : null
-    return [...per].filter(([m, k]) => exhausted || m !== cut || k >= (n.get(m) ?? 0)).map(([m]) => m)
+    return [...per].filter(([m, k]) => (!upTo || m <= upTo) && (exhausted || m !== cut || k >= (n.get(m) ?? 0))).map(([m]) => m)
   }
 
   async function loadMonth(m: string) {
@@ -210,7 +214,7 @@ export function PhotosTimeline({
         if (!next || got.filter((p) => utcMonth(p) === m).length >= (counts.get(m) ?? 0)) break
       }
       setItems((have) => [...have, ...got.filter((p) => !have.some((h) => h.id === p.id))].sort(newest))
-      setDone((d) => new Set([...d, m, ...finished(got, next === null, counts)]))
+      setDone((d) => new Set([...d, m, ...finished(got, next === null, counts, m)]))
     } catch {
       // The next scroll or jump tries again.
     } finally {
@@ -230,11 +234,29 @@ export function PhotosTimeline({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group, person, place, first])
 
+  // Months load once scrolling (or a drag along the rail) pauses for 150 ms, and only those still near the screen:
+  // a fast drag crosses dozens of months and shouldn't fetch each one.
+  const queued = useRef(new Set<string>())
+  const loadTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  function loadSoon(m: string) {
+    queued.current.add(m)
+    clearTimeout(loadTimer.current)
+    loadTimer.current = setTimeout(() => {
+      const ms = [...queued.current]
+      queued.current.clear()
+      for (const x of ms) {
+        const r = root.current?.querySelector(`[data-m="${x}"]`)?.getBoundingClientRect()
+        if (r && r.bottom > -600 && r.top < innerHeight + 600) void loadMonth(x)
+      }
+    }, 150)
+  }
+  useEffect(() => () => clearTimeout(loadTimer.current), [])
+
   // Months not loaded yet load as they near the screen.
   useEffect(() => {
     if (!scrub) return
     const io = new IntersectionObserver(
-      (es) => es.forEach((e) => e.isIntersecting && void loadMonth((e.target as HTMLElement).dataset.m!)),
+      (es) => es.forEach((e) => e.isIntersecting && loadSoon((e.target as HTMLElement).dataset.m!)),
       { rootMargin: "600px 0px" }
     )
     root.current?.querySelectorAll("[data-pending]").forEach((n) => io.observe(n))
@@ -270,7 +292,7 @@ export function PhotosTimeline({
   }, [])
 
   const jump = (m: string) => {
-    void loadMonth(m)
+    loadSoon(m)
     root.current?.querySelector(`[data-m="${m}"]`)?.scrollIntoView({ block: "start" })
   }
 
@@ -379,7 +401,7 @@ export function PhotosTimeline({
     const res = await run().catch(() => null)
     setBusy(false)
     if (!res?.ok) return res ? void fail(res, "Couldn't change the stack.") : notice({ text: "Couldn't change the stack.", error: true })
-    setOpen(null)
+    setOpenId(null)
     setPicked(null)
     notice({ text: ok })
     await reload()
@@ -391,12 +413,18 @@ export function PhotosTimeline({
     setTrashing(false)
     return stackAction(() => send("/api/v1/items/trash", "POST", { ids: [...picked!], photos: true, all }), all ? "Moved the stacks to the trash." : "Moved to the trash.")
   }
-  // Stepping to the end of what's loaded asks for the next page.
+  // Stepping to the end of what's loaded asks for the next page. Scrubbing, only loaded months are in `items`, so a
+  // step out of the open photo's month into one not loaded yet loads that month first (step again once it's in).
   const step = (by: number) => () => {
     if (open === null) return
     const next = open + by
+    if (scrub) {
+      const m = utcMonth(items[open])
+      const side = months[months.findIndex((x) => x.m === m) + by]?.m
+      if (side && !done.has(side) && (!items[next] || utcMonth(items[next]) !== m)) return void loadMonth(side)
+    }
     if (next < 0 || next >= items.length) return
-    setOpen(next)
+    setOpenId(items[next].id)
     if (next >= items.length - 3) void more()
   }
 
@@ -537,7 +565,6 @@ export function PhotosTimeline({
                 <h2 className="py-2 text-sm font-medium text-muted-foreground">{monthTitle(g.key, new Date(0), g.n)}</h2>
               </div>
             )
-          const before = sections.slice(0, gi).reduce((n, x) => n + (x.items?.length ?? 0), 0)
           return (
             <section key={`${g.key}-${gi}`} data-m={scrub ? g.key : undefined} aria-label={byRating ? "Photos" : monthTitle(g.key)}>
               {!byRating && (
@@ -549,7 +576,7 @@ export function PhotosTimeline({
                 className="grid gap-1"
                 style={{ gridTemplateColumns: `repeat(${ZOOMS[zoom]}, minmax(0, 1fr))` }}
               >
-                {g.items.map((p, i) => (
+                {g.items.map((p) => (
                   <li key={p.id} className="group relative">
                     <button
                       type="button"
@@ -562,7 +589,7 @@ export function PhotosTimeline({
                             })
                           : p.scan === "infected"
                             ? (setDetails(p), setDetailsOpen(true))
-                            : (setStart(undefined), setOpen(before + i))
+                            : (setStart(undefined), setOpenId(p.id))
                       }
                       aria-label={p.name}
                       aria-pressed={picked ? picked.has(p.id) : undefined}
@@ -630,7 +657,7 @@ export function PhotosTimeline({
                     {!picked && (
                       <PhotoMenu
                         item={p}
-                        onEdit={() => (setStart(undefined), setEditing(true), setOpen(before + i))}
+                        onEdit={() => (setStart(undefined), setEditing(true), setOpenId(p.id))}
                         onAlbum={() => setAlbumIds([p.id])}
                         onPerson={() => setPersonFor(p)}
                         onDetails={() => (setDetails(p), setDetailsOpen(true))}
@@ -657,9 +684,9 @@ export function PhotosTimeline({
       <Previewer
         shown={shown ? { item: shown } : null}
         open={shown != null}
-        onClose={() => (setOpen(null), setEditing(false))}
-        onPrev={open ? step(-1) : undefined}
-        onNext={open !== null && open < items.length - 1 ? step(1) : undefined}
+        onClose={() => (setOpenId(null), setEditing(false))}
+        onPrev={open !== null && (open > 0 || scrub) ? step(-1) : undefined}
+        onNext={open !== null && (open < items.length - 1 || scrub) ? step(1) : undefined}
         position={shown ? `${open! + 1} of ${total}` : undefined}
         strip={
           stack &&
@@ -670,6 +697,7 @@ export function PhotosTimeline({
               cover={stack.cover}
               shownId={shown.id}
               busy={busy}
+              mine={stack.mine !== false}
               onShow={(id) => setMember({ cell: cell!.id, id })}
               onCover={() => void stackAction(() => send(`/api/v1/stacks/${stack.id}`, "PATCH", { coverNodeId: shown.id }), "Cover changed.")}
               onUnstack={() => void stackAction(() => send(`/api/v1/stacks/${stack.id}`, "DELETE"), "Stack taken apart.")}

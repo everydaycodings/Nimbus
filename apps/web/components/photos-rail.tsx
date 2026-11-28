@@ -57,6 +57,8 @@ export function PhotosRail({
     const to = e.key === "Home" ? 0 : e.key === "End" ? months.length - 1 : by === undefined ? null : index + by
     if (to === null) return
     e.preventDefault()
+    // A key always jumps, even to the month a drag last went to (the page may have scrolled since).
+    last.current = null
     go(months[Math.max(0, Math.min(months.length - 1, to))].m)
   }
   const shown = hover ?? (drag && current ? { m: current, y: thumb } : null)

@@ -34,3 +34,9 @@ test("ignores rejected rating, a 0,0 fix and a single keyword string", () => {
   assert.equal(r.description, "T")
   assert.equal(parseXmp("[{}]").taken, null)
 })
+
+test("drops NUL characters Postgres would refuse", () => {
+  const r = parseXmp(JSON.stringify([{ Subject: ["A\u0000b", "\u0000"], Description: "x\u0000y" }]))
+  assert.deepEqual(r.keywords, ["Ab"])
+  assert.equal(r.description, "xy")
+})

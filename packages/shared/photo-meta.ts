@@ -36,6 +36,15 @@ export const toLocalInput = (iso: string) => iso.slice(0, 16)
 /** ... and back: the stored ISO for a datetime-local value. */
 export const fromLocalInput = (v: string) => `${v.slice(0, 16)}:00.000Z`
 
+/** What splits a place name into words (a JS and a Postgres regex): spaces, hyphens, apostrophes, dots, commas. */
+export const PLACE_SEP = "[-'’.,()/\\s]+"
+/** The LIKE pattern search matches against " " + a place name split by PLACE_SEP: a word (or words) starting with the
+ * query, so "par" finds "Paris" but "ari" doesn't. Null under 3 characters. */
+export function placePattern(q: string) {
+  const s = q.toLowerCase().replace(/"/g, "").replace(new RegExp(PLACE_SEP, "g"), " ").trim()
+  return s.length >= 3 ? `% ${s.replace(/[%_\\]/g, "\\$&")}%` : null
+}
+
 export type GeoPlace = { id: number; lat: number; lng: number }
 /** The nearest of `places` to a point, by flat-earth distance (fine inside half a degree), or null when none. */
 export function nearestPlace<T extends GeoPlace>(lat: number, lng: number, places: T[]) {

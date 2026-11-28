@@ -48,6 +48,7 @@ import {
   NOT_MEDIA_NAME_RE,
   UUID,
 } from "@/lib/file-rules"
+import { PLACE_SEP, placePattern } from "@nimbus/shared/photo-meta"
 import { parsePhotoCursor, photoCursor } from "@nimbus/shared/photos"
 import { decodeMentions, mentionIds } from "@nimbus/shared/comments"
 import type { ScanState } from "@nimbus/shared/scan"
@@ -335,12 +336,14 @@ export const photoWhen = sql`date_trunc('milliseconds', coalesce(${fileVersions.
 const isMedia = sql`(${nodes.name} ~* ${MEDIA_NAME_RE} or (${nodes.mime} ~ ${MEDIA_MIME_RE} and ${nodes.name} !~* ${NOT_MEDIA_NAME_RE}))`
 
 // What the timeline leaves out: a Live Photo's video (while its still is around) and a stack's other members
-// (while its cover is). They stay in Files, and in albums that hold them.
+// (while its cover is, and the cover is a photo or video the timeline shows: not a Live Photo's video). They stay in
+// Files, and in albums that hold them.
 const notHidden = sql`("nodes".live_of_id is null or not exists (
     select 1 from nodes s where s.id = "nodes".live_of_id and s.trashed_at is null))
   and ("nodes".stack_id is null or not exists (
     select 1 from stacks k join nodes c on c.id = k.cover_node_id
-    where k.id = "nodes".stack_id and c.id <> "nodes".id and c.trashed_at is null))`
+    where k.id = "nodes".stack_id and c.id <> "nodes".id and c.trashed_at is null and c.live_of_id is null
+      and (c.name ~* ${MEDIA_NAME_RE} or (c.mime ~ ${MEDIA_MIME_RE} and c.name !~* ${NOT_MEDIA_NAME_RE}))))`
 
 // The viewer's own live media, and `extra` to narrow it (smart group, a day, ...).
 // A library photo is shown once: when the owner also uploaded the same bytes, the upload is the one in the timeline.
@@ -354,14 +357,15 @@ export const ownMedia = (viewer: string) =>
   and(live(viewer), eq(nodes.kind, "file"), notJunk, isMedia, notHidden, notLibraryTwin)
 
 // Media of partners who share with the viewer and haven't been hidden, from their `since` on.
-const partnerMedia = (viewer: string) =>
+// `members`: a stack's other photos too (the strip under the viewer), which the timeline hides.
+export const partnerMedia = (viewer: string, members = false) =>
   and(
     isNull(nodes.trashedAt),
     isNull(nodes.vaultId),
     eq(nodes.kind, "file"),
     notJunk,
     isMedia,
-    notHidden,
+    members ? undefined : notHidden,
     sql`exists (select 1 from partners p where p.owner_id = "nodes".owner_id
       and p.partner_id = ${viewer} and p.status = 'active' and not p.hidden
       and (p.since is null or ${photoWhen} >= p.since))`
@@ -380,7 +384,7 @@ export async function photoItems(
   byRating = false
 ) {
   const c = byRating ? null : parsePhotoCursor(cursor)
-  const offset = byRating ? Number(cursor) || 0 : 0
+  const offset = byRating ? Math.min(Math.max(0, Math.floor(Number(cursor)) || 0), 1_000_000) : 0
   const rows = await db
     .select({
       ...cols(viewer),
@@ -586,6 +590,7 @@ export async function searchItems(
   const onDocs = hasDocTokens(tokens)
   if (!q && !hasComments && !onDocs) return []
   const like = (v: string) => `%${v.toLowerCase().replace(/[%_\\]/g, "\\$&")}%`
+  const placeLike = placePattern(q)
   const docWhere = [
     tokens.type && sql`(lower(dt.name) like ${like(tokens.type)} or dt.key = ${tokens.type.toLowerCase()})`,
     tokens.sender && sql`lower(ds.name) like ${like(tokens.sender)}`,
@@ -628,9 +633,12 @@ export async function searchItems(
           then 0.35 + ts_rank(sp.tsv, q.tq) end as speech_score,
         case when ${inComments} then 0.3 + cm.score end as comment_score, cm.body as comment_body,
         -- A photo's place name or description (the place comes from its GPS, so only the owner's search sees it).
-        case when ${inName} and n.owner_id = ${viewer} and length(q.s) > 1 and (strpos(lower(gp.name), q.s) > 0
-          or strpos(lower(gp.admin1), q.s) > 0 or strpos(lower(gp.country), q.s) > 0
-          or to_tsvector('simple', coalesce(cv.description, '')) @@ q.tq) then 1.5 end as place_score
+        -- A place matches on a word start (3+ characters) and ranks below a name match.
+        case when ${inName} and n.owner_id = ${viewer} and length(q.s) > 1 and (
+          (' ' || regexp_replace(lower(gp.name), ${PLACE_SEP}, ' ', 'g')) like ${placeLike}
+          or (' ' || regexp_replace(lower(gp.admin1), ${PLACE_SEP}, ' ', 'g')) like ${placeLike}
+          or (' ' || regexp_replace(lower(gp.country), ${PLACE_SEP}, ' ', 'g')) like ${placeLike}
+          or to_tsvector('simple', coalesce(cv.description, '')) @@ q.tq) then 0.9 end as place_score
       from nodes n
       cross join q
       left join file_versions cv on cv.id = n.current_version_id

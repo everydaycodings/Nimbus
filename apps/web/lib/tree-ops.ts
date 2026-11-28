@@ -161,6 +161,9 @@ export async function moveAs(
       }
     throw e
   }
+  // A Live Photo whose still and video now sit in different folders isn't one any more (Photos moves them together).
+  await db.execute(sql`update nodes v set live_of_id = null from nodes s
+    where v.live_of_id = s.id and (s.id in ${ids} or v.id in ${ids}) and v.parent_id is distinct from s.parent_id`)
   // A same-folder WebDAV MOVE is a rename; a move that renames too is both. A move's fromName
   // is the name it had, which also marks the row as one that Restore to a point in time can read.
   await record(

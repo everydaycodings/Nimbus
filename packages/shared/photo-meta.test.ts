@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { mayOverwrite, nearestPlace, offsetLabel, parseOffset, shiftTaken, suggestTrips } from "./photo-meta.ts"
+import { mayOverwrite, nearestPlace, offsetLabel, parseOffset, PLACE_SEP, placePattern, shiftTaken, suggestTrips } from "./photo-meta.ts"
 
 test("mayOverwrite ranks exif < xmp < sidecar < user", () => {
   assert.ok(mayOverwrite(null, "exif"))
@@ -39,4 +39,17 @@ test("suggestTrips skips home, short and long runs", () => {
   assert.equal(t.length, 1)
   assert.equal(t[0].city, "Ooty")
   assert.equal(t[0].ids.length, 18)
+})
+
+test("placePattern matches a word start of 3+ characters", () => {
+  assert.equal(placePattern("pa"), null)
+  assert.equal(placePattern(' "Ne" '), null)
+  // Postgres LIKE "% x%" (no wildcards left in these queries) on " " + the name split by PLACE_SEP.
+  const hit = (name: string, q: string) => (" " + name.toLowerCase().replace(new RegExp(PLACE_SEP, "g"), " ")).includes(placePattern(q)!.slice(1, -1))
+  assert.ok(hit("Paris", "Par"))
+  assert.ok(!hit("Ampara", "par"))
+  assert.ok(hit("Saint-Denis", "denis"))
+  assert.ok(hit("New York City", "new york"))
+  assert.ok(hit("St. Louis", "st louis"))
+  assert.equal(placePattern("50%_x"), "% 50\\%\\_x%")
 })

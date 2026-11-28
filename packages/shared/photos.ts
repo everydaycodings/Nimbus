@@ -1,9 +1,6 @@
 // The Photos timeline's rules, shared by the server, the web page and the app.
-/** "2024-05" of a date, in the viewer's time zone. */
-export const monthKey = (iso: string) => {
-  const d = new Date(iso)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-}
+/** "2024-05" of a date, in UTC: taken times are wall-clock times kept as UTC, and the server counts months in UTC. */
+export const monthKey = (iso: string) => new Date(iso).toISOString().slice(0, 7)
 
 /** "May 2024", or just "May" for this year; with a count, "May 2024 · 214". */
 export function monthTitle(key: string, now = new Date(), count?: number) {
@@ -33,10 +30,11 @@ export function parsePhotoCursor(cursor: string | undefined) {
   return m ? { ms: Number(m[1]), id: m[2] } : null
 }
 
-/** The cursor that starts a page at the end of a "YYYY-MM" month (UTC): everything taken before the next month began. */
+/** The cursor that starts a page at the end of a "YYYY-MM" month (UTC): everything taken before the next month began
+ * (the lowest id, so nothing taken at the stroke of midnight comes along). */
 export function monthEndCursor(key: string) {
   const [y, m] = key.split("-").map(Number)
-  return photoCursor(new Date(Date.UTC(y, m, 1)).toISOString(), "ffffffff-ffff-ffff-ffff-ffffffffffff")
+  return photoCursor(new Date(Date.UTC(y, m, 1)).toISOString(), "00000000-0000-0000-0000-000000000000")
 }
 
 export type MonthCount = { m: string; n: number }

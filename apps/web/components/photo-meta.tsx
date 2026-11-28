@@ -85,7 +85,7 @@ export function EditDateDialog({
   takenAt: string | null
   tzOffset: number | null
   onClose: () => void
-  onSave: (v: { takenAt: string; tzOffset?: number }) => Promise<void>
+  onSave: (v: { takenAt: string; tzOffset: number | null }) => Promise<void>
 }) {
   const [when, setWhen] = useState("")
   const [tz, setTz] = useState("")
@@ -106,7 +106,7 @@ export function EditDateDialog({
         onSubmit={async (e) => {
           e.preventDefault()
           setBusy(true)
-          await onSave({ takenAt: fromLocalInput(when), ...(tz !== "" && { tzOffset: Number(tz) }) })
+          await onSave({ takenAt: fromLocalInput(when), tzOffset: tz === "" ? null : Number(tz) })
           setBusy(false)
         }}
       >
@@ -232,7 +232,7 @@ export function LocationDialog({
           else {
             marker = new ml.Marker({ draggable: true }).setLngLat([p.lng, p.lat]).addTo(m)
             marker.on("dragend", () => {
-              const l = marker!.getLngLat()
+              const l = marker!.getLngLat().wrap()
               point({ lat: l.lat, lng: l.lng })
             })
           }
@@ -243,7 +243,8 @@ export function LocationDialog({
           m.easeTo({ center: [p.lng, p.lat], duration: 300 })
         }
         m.on("click", (e) => {
-          const p = { lat: e.lngLat.lat, lng: e.lngLat.lng }
+          const l = e.lngLat.wrap()
+          const p = { lat: l.lat, lng: l.lng }
           put(p)
           point(p)
         })

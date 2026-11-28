@@ -36,7 +36,10 @@ export async function showInMemories(id: string) {
 
 // Date, zone, location or rating of my own photos (PATCH /photos/meta).
 export async function setPhotoMeta(req: PhotoMetaRequest) {
-  return photoMeta.updatePhotoMeta(await requireMember(), req)
+  const me = await requireMember()
+  const b = photoMeta.photoMetaBody.safeParse(req)
+  if (!b.success) throw new Error(b.error.issues[0]?.message ?? "Invalid photo details.")
+  return photoMeta.updatePhotoMeta(me, b.data)
 }
 
 export async function getMapStyle() {

@@ -42,13 +42,14 @@ export async function sha256Of(key: string) {
   return h.digest("hex")
 }
 
-export async function read(key: string, end: number) {
-  if (isLibKey(key)) return new Uint8Array(await new Response((await getRange(key, `bytes=0-${end - 1}`)).body).arrayBuffer())
+// Bytes [start, end) of an object.
+export async function read(key: string, end: number, start = 0) {
+  if (isLibKey(key)) return new Uint8Array(await new Response((await getRange(key, `bytes=${start}-${end - 1}`)).body).arrayBuffer())
   const r = await s3.send(
     new GetObjectCommand({
       Bucket: env.S3_BUCKET!,
       Key: key,
-      Range: `bytes=0-${end - 1}`,
+      Range: `bytes=${start}-${end - 1}`,
     })
   )
   return r.Body!.transformToByteArray()

@@ -11,22 +11,36 @@ const READY = Buffer.from("{ready}\n")
 // What exiftool printed before its "{ready}" line, or null while the answer is still coming.
 export const answer = (out: Buffer) => (out.subarray(-READY.length).equals(READY) ? out.subarray(0, -READY.length) : null)
 
+// Collects stdout chunks; per chunk only a short rolling tail is checked for "{ready}\n" (no O(n²) concat).
+export function collector() {
+  const chunks: Buffer[] = []
+  let tail = Buffer.alloc(0)
+  return (c: Buffer) => {
+    chunks.push(c)
+    tail = Buffer.concat([tail, c]).subarray(-READY.length)
+    return tail.equals(READY) ? answer(Buffer.concat(chunks)) : null
+  }
+}
+
 let child: ChildProcess | null = null
 let queue: Promise<unknown> = Promise.resolve()
 
-// Errors are handled per request (exit/error below); these keep a missing or dead exiftool (ENOENT, EPIPE on
-// stdin) from becoming an unhandled 'error' event, which would take the whole worker down.
 function start() {
   const p = spawn(...nice("exiftool", ["-stay_open", "True", "-@", "-"]), { stdio: ["pipe", "pipe", "ignore"] })
+  // Without these a missing binary or a write to a dead pipe (EPIPE) crashes the process.
   p.on("error", () => {})
   p.stdin!.on("error", () => {})
+  // A dead child is never reused: the next request starts a fresh one.
+  p.on("exit", () => {
+    if (child === p) child = null
+  })
   return p
 }
 
 function ask(args: string[]) {
   return new Promise<Buffer>((resolve, reject) => {
     const p = (child ??= start())
-    let out = Buffer.alloc(0)
+    const push = collector()
     const done = (e?: Error, r?: Buffer) => {
       clearTimeout(timer)
       p.stdout!.off("data", onData)
@@ -35,8 +49,7 @@ function ask(args: string[]) {
       e ? reject(e) : resolve(r!)
     }
     const onData = (c: Buffer) => {
-      out = Buffer.concat([out, c])
-      const a = answer(out)
+      const a = push(c)
       if (a) done(undefined, a)
     }
     // Died (or never started): the next request starts a fresh one.
@@ -62,14 +75,18 @@ export const exiftool = (args: string[]) => {
   return r
 }
 
-// The biggest JPEG a RAW file carries: JpgFromRaw (full size) or PreviewImage, else null.
+export const isJpeg = (b: Buffer | null): b is Buffer => !!b && b.length > 2 && b[0] === 0xff && b[1] === 0xd8
+
+// The biggest JPEG a RAW file carries: JpgFromRaw (full size, so we stop there) or the larger preview, else null.
 export async function rawJpeg(file: string) {
   let best: Buffer | null = null
   for (const tag of ["JpgFromRaw", "PreviewImage", "OtherImage"]) {
     const b = await exiftool(["-b", "-m", `-${tag}`, file]).catch(() => null)
-    if (b && b.length > (best?.length ?? 0)) best = b
+    if (!isJpeg(b)) continue
+    if (tag === "JpgFromRaw") return b
+    if (b.length > (best?.length ?? 0)) best = b
   }
-  return best && best[0] === 0xff && best[1] === 0xd8 ? best : null
+  return best
 }
 
 // exiftool -j -n output for one file -> what the timeline stores. -n: numbers, so GPS is plain degrees.

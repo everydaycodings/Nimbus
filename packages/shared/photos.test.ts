@@ -11,6 +11,9 @@ test("groups neighbours by month and splits when the month comes back", () => {
   const g = groupByMonth([at("2024-05-20"), at("2024-05-02"), at("2024-04-30"), at("2024-05-01")])
   assert.deepEqual(g.map((x) => [x.key, x.items.length]), [["2024-05", 2], ["2024-04", 1], ["2024-05", 1]])
   assert.equal(monthKey(at("2024-01-15").takenAt), "2024-01")
+  // UTC, whatever the device zone: the server counts months the same way.
+  assert.equal(monthKey("2024-01-31T23:30:00.000Z"), "2024-01")
+  assert.equal(monthKey("2024-02-01T00:00:00.000Z"), "2024-02")
 })
 
 test("month titles drop the year only for this year", () => {
@@ -32,6 +35,8 @@ test("month titles can carry the count", () => {
 
 test("a month's end cursor starts after its last instant", () => {
   assert.equal(parsePhotoCursor(monthEndCursor("2019-12"))!.ms, Date.UTC(2020, 0, 1))
+  // The lowest id: (midnight, any id) < (midnight, 0…0) is false, so the next month's first instant stays out.
+  assert.equal(parsePhotoCursor(monthEndCursor("2019-12"))!.id, "00000000-0000-0000-0000-000000000000")
 })
 
 const counts = [{ m: "2020-02", n: 10 }, { m: "2020-01", n: 5 }, { m: "2019-12", n: 85 }, { m: "2018-06", n: 100 }]
