@@ -16,6 +16,22 @@ export const API_VERSION = 2
 export const fail = (status: number, error: string, message: string) =>
   Response.json({ error, message }, { status })
 
+// For cookie-authenticated actions only this site's own pages may take (approving a `nimbus login` code):
+// an Origin on this host and a JSON body, which a cross-site form can't send without a preflight.
+// Null when the request may go on, else the refusal.
+export function sameSiteJson(req: Request): Response | null {
+  const origin = req.headers.get("origin")
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host")
+  let same = false
+  try {
+    same = Boolean(origin && host && new URL(origin).host === host)
+  } catch {}
+  if (!same) return fail(403, "forbidden", "Approve from this server's own page.")
+  if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+    return fail(415, "bad-request", "Send a JSON body.")
+  return null
+}
+
 // Per-minute limits, tunable from env; a bad or missing value falls back to the default.
 const limitFromEnv = (name: string, fallback: number) => {
   const n = Number(process.env[name])

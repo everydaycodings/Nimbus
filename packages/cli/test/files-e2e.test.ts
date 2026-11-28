@@ -3,7 +3,7 @@
 // own fresh mock; the outputs and the resulting trees must be identical.
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -77,6 +77,10 @@ async function scenario(name: string) {
     writeFileSync(join(dir, "part.bin.nimbus-part"), readFileSync(join(trip, "big.bin")).subarray(0, 1000))
     await step("resume", "download", "Backup/x/trip/big.bin", join(dir, "part.bin"))
     out.push(`resumed ${readFileSync(join(dir, "part.bin")).equals(readFileSync(join(trip, "big.bin")))}`)
+    // A part file from another version: the SHA-256 doesn't match, so it starts over.
+    writeFileSync(join(dir, "stale.bin.nimbus-part"), Buffer.alloc(1000, 1))
+    await step("stale part", "download", "Backup/x/trip/big.bin", join(dir, "stale.bin"))
+    out.push(`restarted ${readFileSync(join(dir, "stale.bin")).equals(readFileSync(join(trip, "big.bin")))}`)
     // sync: change one file, add one, remove one, then mirror.
     const src = join(dir, "src")
     mkdirSync(join(src, "sub"), { recursive: true })
@@ -90,6 +94,20 @@ async function scenario(name: string) {
     await step("sync", "sync", src, "Mirror")
     await step("sync again", "sync", src, "Mirror")
     await step("rm local then sync", "sync", src, "Mirror", "--dry-run")
+    out.push(mock.listing())
+    // The whole of My files only with --force.
+    await step("sync root", "sync", src, "/", "--dry-run")
+    // Symlinks are skipped, never followed (this one is a loop).
+    symlinkSync(src, join(src, "loop"))
+    symlinkSync(join(src, "keep.txt"), join(src, "link.txt"))
+    await step("sync symlinks", "sync", src, "Mirror", "--dry-run")
+    // A folder it can't read stops sync before anything is trashed (root reads everything: skipped).
+    if (process.getuid?.() !== 0) {
+      mkdirSync(join(src, "locked"))
+      chmodSync(join(src, "locked"), 0)
+      await step("sync unreadable", "sync", src, "Mirror")
+      chmodSync(join(src, "locked"), 0o755)
+    }
     out.push(mock.listing())
     // Takeout and Photos: sidecar date, month folders, live photo next to its photo, album per folder.
     await step("photos", "upload", join(dir, "pics"), "--photos", "--takeout", "--album-per-folder")
@@ -111,6 +129,10 @@ for (const name of Object.keys(clients)) {
     assert.match(text, /5 uploaded, 0 skipped, 0 failed/)
     assert.match(text, /big true/)
     assert.match(text, /resumed true/)
+    assert.match(text, /restarted true/)
+    assert.match(text, /## sync root \(exit 2\)\n.*add --force/)
+    assert.match(text, /skipped symlink <tmp>\/src\/loop/)
+    if (process.getuid?.() !== 0) assert.match(text, /## sync unreadable \(exit 1\)\nnimbus: Can't read <tmp>\/src\/locked\. Nothing was changed\./)
     assert.match(text, /plan plan purpose=camera/)
     assert.match(text, /meta \{"takenAt":"2019-01-01T00:00:00.000Z","lat":1.5,"lng":2.5,"description":"hi"\} album album one/)
     if (!base) base = out

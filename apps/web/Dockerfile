@@ -55,7 +55,17 @@ FROM node:24-slim
 # libimage-exiftool-perl, libraw-bin: camera RAW previews and dates (exiftool; dcraw_emu as the fallback).
 # unzip: the place-name list (scripts/geonames.ts) downloads on the first run, not baked in.
 # ionice comes with util-linux, already in the base image; worker children run with nice and ionice.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg git git-lfs ca-certificates libheif-examples openssh-client libimage-exiftool-perl libraw-bin unzip \
+# Hardware video encoding (Admin → Hardware acceleration): mesa-va-drivers (VAAPI on AMD and older Intel) everywhere;
+# on amd64 also intel-media-va-driver (VAAPI on Broadwell and newer Intel) and the Quick Sync runtimes that exist on the
+# base image's Debian: libmfx1 (bookworm's ffmpeg 5.1 uses the old Media SDK), libvpl2 + libmfx-gen1.2 (newer ffmpeg,
+# newer GPUs). Only packages in Debian main; intel-media-va-driver-non-free needs the non-free component. NVENC needs
+# nothing here: the NVIDIA container runtime mounts the driver. Bookworm's ffmpeg 5.1 has no av1_vaapi or av1_nvenc,
+# so AV1 conversions run in software there (scripts/hwaccel.ts checks `ffmpeg -encoders`).
+ARG TARGETARCH
+RUN apt-get update && HW=mesa-va-drivers \
+    && if [ "$TARGETARCH" = amd64 ]; then for p in intel-media-va-driver libmfx1 libvpl2 libmfx-gen1.2; do \
+         apt-cache show "$p" >/dev/null 2>&1 && HW="$HW $p"; done; fi \
+    && apt-get install -y --no-install-recommends ffmpeg git git-lfs ca-certificates libheif-examples openssh-client libimage-exiftool-perl libraw-bin unzip $HW \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NODE_ENV=production

@@ -13,7 +13,8 @@ export function splitPath(raw: unknown): string[] | null {
       n.length <= 255 &&
       n !== "." &&
       n !== ".." &&
-      !/[\\\0]/.test(n)
+      // No backslash, and no tab, newline or other control character (they break tab-separated tools).
+      !/[\\\x00-\x1f\x7f]/.test(n)
   )
   return ok ? names : null
 }

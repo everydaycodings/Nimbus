@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process"
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { open } from "node:fs/promises"
 import { createHash, randomBytes } from "node:crypto"
 import { homedir, hostname, platform } from "node:os"
@@ -52,6 +52,7 @@ Files (sign in with nimbus login; every command works in the Node, Go and bash c
   download <remote> [local]    resumable; a folder comes down whole
   ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
   sync <local dir> <remote dir> [--dry-run]   one-way mirror; remote extras go to the trash, never deleted for good
+                                              (the whole of My files, "/", only with --force)
 Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
 
 // ---- config -----------------------------------------------------------------
@@ -74,7 +75,7 @@ function saveConfig(c: Config) {
 const projectFile = ".nimbus.json"
 
 // ---- args -------------------------------------------------------------------
-const BOOL = new Set(["plain", "once", "help", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run"])
+const BOOL = new Set(["plain", "once", "help", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run", "force"])
 function parse(argv: string[]) {
   const flags: Record<string, string> = {}
   const pos: string[] = []
@@ -683,7 +684,7 @@ async function registryBuild(argv: string[]) {
 type Meta = { takenAt?: string; lat?: number; lng?: number; description?: string }
 type Job = { local: string; remote: string; size: number; sha?: string; meta?: Meta; album?: string; token?: string }
 type RNode = { id: string | null; kind: "file" | "folder"; name: string; size: number }
-type TreeEntry = { id: string; path: string; kind: "file" | "folder"; size: number; sha256: string | null }
+type TreeEntry = { id: string; path: string; kind: "file" | "folder"; size: number; sha256: string | null; versionId?: string | null }
 
 class HttpFail extends Fail {
   status: number
@@ -818,7 +819,9 @@ export function syncDiff(local: { rel: string; sha: string; size: number }[], re
 }
 
 // The files to send for `upload`: each argument is a file (kept by name) or a folder (kept with its tree).
-export function collect(args: string[], to: string, o: { photos: boolean; takeout: boolean; albums: boolean }): Job[] {
+// Symlinks inside a folder are skipped (a "skipped symlink" line), never followed, so a link loop can't recurse.
+// `strict` (sync): anything that can't be read stops it, so a file it couldn't see isn't trashed on the server.
+export function collect(args: string[], to: string, o: { photos: boolean; takeout: boolean; albums: boolean; strict?: boolean }): Job[] {
   const jobs: Job[] = []
   const lists = new Map<string, { sorted: string[]; set: Set<string> }>()
   const names = (d: string) => {
@@ -842,12 +845,20 @@ export function collect(args: string[], to: string, o: { photos: boolean; takeou
     }
     jobs.push({ local: abs, remote, size: statSync(abs).size, meta: own, album: o.albums ? basename(dir) : undefined })
   }
+  const links: string[] = []
+  const unreadable = (p: string) => new Fail(`Can't read ${p}. Nothing was changed.`)
   const walk = (abs: string, rel: string) => {
-    for (const n of readdirSync(abs).sort()) {
+    let list: string[]
+    try { list = readdirSync(abs).sort() } catch (e) { throw o.strict ? unreadable(abs) : e }
+    for (const n of list) {
       const p = join(abs, n)
       let st
-      try { st = statSync(p) } catch { continue }
-      if (st.isDirectory()) walk(p, `${rel}/${n}`)
+      try { st = lstatSync(p) } catch {
+        if (o.strict) throw unreadable(p)
+        continue
+      }
+      if (st.isSymbolicLink()) links.push(p)
+      else if (st.isDirectory()) walk(p, `${rel}/${n}`)
       else if (st.isFile()) one(p, `${rel}/${n}`)
     }
   }
@@ -857,6 +868,8 @@ export function collect(args: string[], to: string, o: { photos: boolean; takeou
     if (st.isDirectory()) walk(resolve(a), basename(resolve(a)))
     else if (st.isFile()) one(resolve(a), basename(a))
   }
+  // Printed once everything was read, so a stopped sync prints none.
+  for (const p of links) console.log(`skipped symlink ${p}`)
   return jobs
 }
 
@@ -937,7 +950,8 @@ async function sendOne(c: Ctx, tus: string, j: Job, conflict: string, onBytes: (
         }
         while (offset < j.size) {
           const buf = Buffer.alloc(Math.min(PART, j.size - offset))
-          await fh.read(buf, 0, buf.length, offset)
+          const { bytesRead } = await fh.read(buf, 0, buf.length, offset)
+          if (bytesRead !== buf.length) throw new Fail(`${j.local} changed while it was being sent.`)
           const r = await fetch(url, { method: "PATCH", headers: { ...tusH, "content-type": "application/offset+octet-stream", "upload-offset": String(offset) }, body: buf })
           if (r.status !== 204) throw new Error(`${r.status}`)
           offset += buf.length
@@ -945,7 +959,7 @@ async function sendOne(c: Ctx, tus: string, j: Job, conflict: string, onBytes: (
         }
         break
       } catch (e) {
-        if (attempt >= 4) throw e
+        if (e instanceof Fail || attempt >= 4) throw e
         await sleep(1000 * (attempt + 1))
       }
     }
@@ -970,7 +984,10 @@ async function uploadCmd(flags: Record<string, string>, pos: string[]) {
   summary(jobs.length ? await uploadAll(ctx(flags), jobs, { n: jobsOf(flags), skip: true, photos: !!flags.photos, conflict: "rename" }) : { uploaded: 0, skipped: 0, failed: 0 })
 }
 
-async function fetchTo(c: Ctx, id: string, dest: string, size: number) {
+// The original bytes (?download=1: a RAW's own file, not its preview), of `version` when given (a folder's tree).
+// A part file left from another version would splice two versions, so the result is checked against the
+// served version's SHA-256 and started over on a mismatch.
+async function fetchTo(c: Ctx, id: string, dest: string, size: number, version?: string | null) {
   mkdirSync(dirname(resolve(dest)), { recursive: true })
   if (size === 0) return void writeFileSync(dest, "")
   const part = `${dest}.nimbus-part`
@@ -978,14 +995,18 @@ async function fetchTo(c: Ctx, id: string, dest: string, size: number) {
     let have = existsSync(part) ? statSync(part).size : 0
     if (have > size) { rmSync(part); have = 0 }
     try {
+      const d = (await fapi(c, "GET", `/items/${id}/preview?download=1${version ? `&v=${version}` : ""}`)) as { url: string; sha256?: string | null }
       if (have < size) {
-        const url = ((await fapi(c, "GET", `/items/${id}/preview`)) as { url: string }).url
-        const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {} })
+        const res = await fetch(d.url, { headers: have ? { range: `bytes=${have}-` } : {} })
         if (res.status !== 200 && res.status !== 206) throw new Fail(`${res.status}: couldn't download ${dest}`)
         const append = have > 0 && res.status === 206
         await pipeline(Readable.fromWeb(res.body as never), createWriteStream(part, { flags: append ? "a" : "w" }))
       }
       if (statSync(part).size !== size) throw new Error("short download")
+      if (d.sha256 && (await sha256File(part)) !== d.sha256) {
+        rmSync(part)
+        throw new Error("the downloaded file doesn't match the server's (it changed meanwhile)")
+      }
       return renameSync(part, dest)
     } catch (e) {
       if (e instanceof Fail || attempt >= 3) throw e
@@ -1014,7 +1035,7 @@ async function downloadCmd(flags: Record<string, string>, pos: string[]) {
     if (e.kind === "folder") { mkdirSync(dest, { recursive: true }); continue }
     if (existsSync(dest) && statSync(dest).size === e.size) { console.log(`skipped ${dest}`); continue }
     try {
-      await fetchTo(c, e.id, dest, e.size)
+      await fetchTo(c, e.id, dest, e.size, e.versionId)
       console.log(`downloaded ${dest} (${e.size})`)
     } catch (err) {
       failed++
@@ -1072,8 +1093,9 @@ async function syncCmd(flags: Record<string, string>, pos: string[]) {
   if (!pos[1] || !pos[2]) throw new Fail("Usage: nimbus sync <local dir> <remote dir> [--dry-run]", 2)
   const c = ctx(flags)
   const remote = cleanRemote(pos[2])
+  if (!remote && !flags.force) throw new Fail("That would mirror into the whole of My files and trash everything else there. Name a folder, or add --force.", 2)
   if (!existsSync(pos[1]) || !statSync(pos[1]).isDirectory()) throw new Fail(`Not a folder: ${pos[1]}`, 2)
-  const jobs = collect([pos[1]], "", { photos: false, takeout: false, albums: false })
+  const jobs = collect([pos[1]], "", { photos: false, takeout: false, albums: false, strict: true })
   const root = basename(resolve(pos[1])) + "/"
   jobs.forEach((j) => { j.remote = j.remote.slice(root.length) })
   await pool(jobs, jobsOf(flags), async (j) => { j.sha = await sha256File(j.local) })

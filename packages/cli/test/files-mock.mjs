@@ -23,7 +23,7 @@ export async function startMock() {
   const walk = (parent, prefix, out) => {
     for (const n of kids(parent).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = prefix ? `${prefix}/${n.name}` : n.name
-      out.push({ id: n.id, path, kind: n.kind, size: n.data?.length ?? 0, sha256: n.kind === "file" ? sha(n) : null })
+      out.push({ id: n.id, path, kind: n.kind, size: n.data?.length ?? 0, sha256: n.kind === "file" ? sha(n) : null, versionId: n.kind === "file" ? `v-${n.id}` : null })
       if (n.kind === "folder") walk(n.id, path, out)
     }
     return out
@@ -106,7 +106,11 @@ export async function startMock() {
       return send(200, { nodeId: n.id, versionId: randomUUID() })
     }
     let r
-    if ((r = m(/^\/api\/v1\/items\/([^/]+)\/preview$/))) return send(200, { url: `${base}/blob/${r[1]}`, copies: [] })
+    // The CLIs must ask for the original (?download=1), never the viewer's preview.
+    if ((r = m(/^\/api\/v1\/items\/([^/]+)\/preview$/))) {
+      if (u.searchParams.get("download") !== "1") return send(400, { error: "bad-request", message: "Downloads must ask for ?download=1." })
+      return send(200, { url: `${base}/blob/${r[1]}`, versionId: `v-${r[1]}`, sha256: sha(nodes.get(r[1])) })
+    }
     if (p === "/api/v1/items/trash") { json().ids.forEach((id) => { nodes.get(id).trashed = true }); return send(200, {}) }
     if (p === "/api/v1/items/move") { const b = json(); b.ids.forEach((id) => { nodes.get(id).parent = b.parentId }); return send(200, {}) }
     if ((r = m(/^\/api\/v1\/items\/([^/]+)$/)) && req.method === "PATCH") { nodes.get(r[1]).name = json().name; return send(200, {}) }

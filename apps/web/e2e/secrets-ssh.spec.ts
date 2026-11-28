@@ -184,6 +184,7 @@ test("SSH keys, hosts, terminal, push, CA and roles against a real sshd", async 
     const cli = await pwRequest.newContext({ baseURL })
     const start = await (await cli.post(`${API}/auth/device/start`, { data: { deviceName: "s4-cli" } })).json()
     await page.goto(new URL(start.verifyUrl).pathname + new URL(start.verifyUrl).search)
+    await page.getByRole("checkbox", { name: "This code matches the one in my terminal" }).check()
     await page.getByRole("button", { name: "Approve" }).click()
     await expect(page.getByText(/Approved/)).toBeVisible()
     const token = (await (await cli.post(`${API}/auth/device/poll`, { data: { pollToken: start.pollToken } })).json()).token as string

@@ -8,7 +8,7 @@ import { api, errorText } from "@/components/secrets/client"
 import { Confirm } from "@/components/secrets/ui"
 import { Button } from "@/components/ui/button"
 
-type Device = { deviceName: string; scopes?: string[]; ip: string | null; status: string } | null
+type Device = { deviceName: string; scopes?: string[]; ip: string | null; status: string; started?: string } | null
 type Tok = { id: string; name: string; scopes?: string[]; createdAt: string; lastUsedAt: string | null; lastIp: string | null }
 type Bin = { name: string; os: string; arch: string; size: number }
 
@@ -21,6 +21,7 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
   const router = useRouter()
   const [answer, setAnswer] = useState<"approved" | "denied" | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [matches, setMatches] = useState(false)
 
   async function reply(allow: boolean) {
     setError(null)
@@ -42,19 +43,36 @@ export function ApproveBox({ code, device }: { code: string; device: Device }) {
       ) : device?.status === "pending" ? (
         <>
           <h2 className="text-base font-semibold">Sign in the command line?</h2>
-          <p className="text-sm text-pretty text-muted-foreground">
-            A terminal on <strong className="text-foreground">{device.deviceName}</strong>
-            {device.ip ? ` (${device.ip})` : ""} asked to act as you. Check that this code is the one it shows:
+          <p role="note" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-pretty">
+            <strong>Only approve if you just ran <code className="font-mono">nimbus login</code> yourself.</strong> If someone sent you
+            this link, refuse: approving gives them your account.
           </p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-muted-foreground">Device</dt>
+            <dd className="font-medium break-all">{device.deviceName}</dd>
+            <dt className="text-muted-foreground">From</dt>
+            <dd className="font-mono break-all">{device.ip ?? "unknown address"}</dd>
+            {device.started && (
+              <>
+                <dt className="text-muted-foreground">Asked</dt>
+                <dd>{device.started}</dd>
+              </>
+            )}
+          </dl>
+          <p className="text-sm text-pretty text-muted-foreground">It asks to act as you, with:</p>
           <ul className="list-inside list-disc text-sm text-muted-foreground" aria-label="Access requested">
             {(device.scopes ?? ["secrets"]).map((s) => (
               <li key={s}>{s === "files" ? "Your files: list, upload, download, move and trash (never delete for good)" : "Secrets, as you"}</li>
             ))}
           </ul>
           <p className="font-mono text-2xl tracking-widest" data-testid="device-code">{code.toUpperCase()}</p>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={matches} onChange={(e) => setMatches(e.target.checked)} />
+            This code matches the one in my terminal
+          </label>
           <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
           <div className="flex gap-2">
-            <Button onClick={() => reply(true)}>Approve</Button>
+            <Button onClick={() => reply(true)} disabled={!matches}>Approve</Button>
             <Button variant="outline" onClick={() => reply(false)}>Refuse</Button>
           </div>
         </>

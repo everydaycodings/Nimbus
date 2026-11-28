@@ -225,6 +225,8 @@ The `registry`, `scan` and `build` profiles. `setup.sh` fills these. See [regist
 | `NODE_ENV` | | | The image sets `production`. Build with `NODE_ENV=production`; see [troubleshooting.md](troubleshooting.md#next-build-fails). |
 | `VERCEL` | No | | Set by Vercel. Zips are then built in the browser instead of on the server. |
 
+Hardware video encoding (Admin → System → Hardware acceleration) runs on the worker that takes the `transcode` queue, and the Test button runs there too. Give that worker the device (`./setup.sh` writes it into `docker-compose.override.yml`). The image ships the VAAPI drivers and the Quick Sync runtimes. NVENC needs the NVIDIA container runtime. If the image's ffmpeg is too old to have a hardware AV1 encoder (Debian bookworm's ffmpeg 5.1 has no `av1_vaapi` or `av1_nvenc`), AV1 conversions run on the CPU, and no hardware failure is recorded.
+
 Variables named `E2E_*`, `API_URL`, `API_EMAIL`, `API_EMAIL2`, `API_PASSWORD`, `GITHUB_API_URL` and `DYN_*` are read only by the test suites and check scripts.
 
 ## Local dev services

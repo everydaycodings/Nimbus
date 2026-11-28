@@ -42,11 +42,13 @@ import {
   convertQueue,
   deriveQueue,
   gitBackupQueue,
+  healthQueue,
   importQueue,
   jobsQueue,
   libraryQueue,
   redis,
   registryToolsQueue,
+  scanQueue,
   serverBackupQueue,
   transcodeQueue,
 } from "@/lib/redis"
@@ -489,6 +491,8 @@ const QUEUES = [
   { q: importQueue, label: "Cloud import" },
   { q: serverBackupQueue, label: "Server Backup" },
   { q: libraryQueue, label: "Library scans" },
+  { q: scanQueue, label: "Virus scans" },
+  { q: healthQueue, label: "Health checks" },
 ]
 
 // Per queue: jobs waiting, running and failed, and how long the longest-waiting one has waited.

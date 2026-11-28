@@ -99,13 +99,13 @@ func TestCollectJobs(t *testing.T) {
 		}
 		return
 	}
-	plain, _ := collectJobs([]string{root, filepath.Join(root, "a.txt")}, "Backup/x", false, false, false)
+	plain, _ := collectJobs([]string{root, filepath.Join(root, "a.txt")}, "Backup/x", false, false, false, false)
 	want := []string{"Backup/x/trip/a.txt", "Backup/x/trip/day1/p.MOV", "Backup/x/trip/day1/p.jpg", "Backup/x/trip/day1/p.jpg.json", "Backup/x/a.txt"}
 	if !reflect.DeepEqual(remotes(plain), want) {
 		t.Fatalf("got %v", remotes(plain))
 	}
 
-	tk, _ := collectJobs([]string{root}, "", true, true, true)
+	tk, _ := collectJobs([]string{root}, "", true, true, true, false)
 	month := monthDir(time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC))
 	want = []string{"Camera/2020/06/a.txt", month + "/p.MOV", month + "/p.jpg"}
 	if !reflect.DeepEqual(remotes(tk), want) {

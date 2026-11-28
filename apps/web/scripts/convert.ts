@@ -140,7 +140,7 @@ export async function convert(jobId: string) {
       await sql`update convert_jobs set seconds = ${Math.ceil(total)} where id = ${jobId}`
       const go = (hw: Hw) => ffmpeg(ffmpegArgs(p, { input: url, out, duration: length, hw }), jobId, total)
       // Hardware encoding is the admin's choice for video; if it fails (no device, a codec the card lacks) software takes over.
-      await withHw(p.kind === "video" ? s.hw : "off", go, (e) => e instanceof Cancelled)
+      await withHw(p.kind === "video" ? s.hw : "off", go, (e) => e instanceof Cancelled, p.kind === "video" ? p.codec : "h264")
     }
     const size = (await stat(out)).size
     if (!size) throw new Failure("The conversion made an empty file.")

@@ -107,7 +107,7 @@ test("grants, rollback, merges, unlock tries, token folder scope and CLI idle ca
     // 6. A CLI sign-in follows the admin's idle cap, not just the member's own choice.
     const cli = await pwRequest.newContext({ baseURL })
     const start = await (await cli.post(`${API}/auth/device/start`, { data: { deviceName: unique("r1 cli") } })).json()
-    expect((await page.request.post(`${API}/auth/device/approve`, { data: { code: start.userCode, allow: true } })).status()).toBe(200)
+    expect((await page.request.post(`${API}/auth/device/approve`, { data: { code: start.userCode, allow: true }, headers: { origin: new URL(baseURL!).origin } })).status()).toBe(200)
     const cliTok = (await (await cli.post(`${API}/auth/device/poll`, { data: { pollToken: start.pollToken } })).json()).token as string
     const cauth = { authorization: `Bearer ${cliTok}` }
     expect((await cli.get(`${API}/projects`, { headers: cauth })).status()).toBe(200)

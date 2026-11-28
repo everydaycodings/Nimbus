@@ -25,6 +25,10 @@ test("splitPath accepts plain relative paths and refuses tricks", () => {
     "a\\b",
     " /a",
     "x".repeat(256),
+    "a\tb",
+    "a/b\nc",
+    "a\x7f",
+    "a\0",
     5,
   ])
     assert.equal(splitPath(bad), null, String(bad))

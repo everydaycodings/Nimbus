@@ -203,6 +203,7 @@ export async function addVersion(
           .select({ scanState: fileVersions.scanState, scanVirus: fileVersions.scanVirus, scannedAt: fileVersions.scannedAt })
           .from(fileVersions)
           .where(and(eq(fileVersions.s3Key, v.s3Key), isNotNull(fileVersions.scanState)))
+          .orderBy(sql`${fileVersions.scannedAt} desc nulls last`)
           .limit(1)
   const [row] = await tx
     .insert(fileVersions)

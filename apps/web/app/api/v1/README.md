@@ -176,7 +176,7 @@ nothing to return answers `200 {}`.
 | GET | `/tree` | `?folder=` (omit: My files) | `TreeResponse` (every file and folder below it: relative `path`, `size`, `modified`, `sha256`, `versionId`; `truncated` past 50,000) |
 | GET | `/path` | `?p=Photos/2024/a.jpg` (case-insensitive; empty: My files) | `{id, kind, name, size}` (`id` null for My files; 404 when nothing is there). The CLI's path to id |
 | **Previews and files** | | | |
-| GET | `/items/{id}/preview` | `?v=` older version, `?open=1` counts as opened, `?quality=480\|720` a video's data-saver copy (else the original) | `PreviewResponse` (short-lived storage URL, `copies` ready) |
+| GET | `/items/{id}/preview` | `?v=` older version, `?open=1` counts as opened, `?quality=480\|720` a video's data-saver copy (else the original), `?download=1` the original bytes (a RAW's own file, not its preview) | `PreviewResponse` (short-lived storage URL, `copies` ready); with `?download=1` `{ url, versionId, sha256 }` |
 | GET | `/items/{id}/office` | `?v=` | `OfficeResponse` |
 | GET | `/api/files/{id}/download` | `?v=`, `?quality=480\|720` | 302 to a storage URL |
 | GET | `/files/{id}/playback` | `?v=` | `PlaybackInfo` (copies and their state, cast source) |

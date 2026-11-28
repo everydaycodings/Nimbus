@@ -134,7 +134,7 @@ export async function scheduleHealth(minutes: number | null) {
 }
 
 export type JobName =
-  "email" | "leak-scan" | "leak-scan-user" | "secrets-rotate-root" | "secrets-sweep" | "secrets-push" | "secrets-webhook" | "secrets-lease-expire" | "delete-keys" | "tus-finish" | "backup-alert" | "orphan-sweep" | "push" | "ocr-langs" | "s3-etags" | "s3-multipart-stale" | "s3-key-reminders" | "s3-lifecycle" | "s3-usage-flush" | "s3-usage-rollup" | "registry-uploads-stale" | "registry-gc" | "registry-trash-purge" | "registry-policy" | "registry-aliases-purge" | "registry-events-purge" | "registry-mirror-expire" | "registry-webhook" | "registry-scan" | "registry-rescan" | "registry-advice" | "git-backup-tick" | "git-backup-expiry" | "registry-tools-tick" | "registry-mirror-run" | "archive-tick" | "archive-run" | "sha256-backfill" | "import-tick" | "import-run" | "server-backup-tick" | "server-backup-run" | "hw-test" | "virus-found" | "av-purge" | "geonames-refresh" | "library-nightly" | "library-purge"
+  "email" | "leak-scan" | "leak-scan-user" | "secrets-rotate-root" | "secrets-sweep" | "secrets-push" | "secrets-webhook" | "secrets-lease-expire" | "delete-keys" | "tus-finish" | "backup-alert" | "orphan-sweep" | "push" | "ocr-langs" | "s3-etags" | "s3-multipart-stale" | "s3-key-reminders" | "s3-lifecycle" | "s3-usage-flush" | "s3-usage-rollup" | "registry-uploads-stale" | "registry-gc" | "registry-trash-purge" | "registry-policy" | "registry-aliases-purge" | "registry-events-purge" | "registry-mirror-expire" | "registry-webhook" | "registry-scan" | "registry-rescan" | "registry-advice" | "git-backup-tick" | "git-backup-expiry" | "registry-tools-tick" | "registry-mirror-run" | "archive-tick" | "archive-run" | "sha256-backfill" | "import-tick" | "import-run" | "server-backup-tick" | "server-backup-run" | "virus-found" | "av-purge" | "geonames-refresh" | "library-nightly" | "library-purge"
 
 // Work the request shouldn't wait for, retried by `npm run worker` until it lands.
 // Failed jobs stay a week for a look; done ones go, since emails carry file names.
@@ -149,19 +149,20 @@ export async function enqueue(name: JobName, data: object, o: { delay?: number; 
   })
 }
 
-// Admin → Hardware acceleration → Test. The worker (it has the graphics device) encodes one second of video with `hw`
-// and returns {ok, error}; this waits up to 40 s for it. Not retried: a failed test is the answer.
+// Admin → Hardware acceleration → Test. The worker that makes video copies (the transcode queue, so the one with the
+// graphics device when the queues are split) encodes one second of video with `hw` and returns {ok, error}; this waits
+// up to 40 s for it, ahead of queued copies. Not retried: a failed test is the answer.
 export async function testHardware(hw: string): Promise<{ ok: boolean; error?: string }> {
-  const job = await jobsQueue.add("hw-test", { hw }, { attempts: 1, removeOnComplete: { age: 60 }, removeOnFail: { age: 60 } })
+  const job = await transcodeQueue.add("hw-test", { hw }, { attempts: 1, priority: 1, removeOnComplete: { age: 60 }, removeOnFail: { age: 60 } })
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 1000))
-    const j = await jobsQueue.getJob(job.id!)
+    const j = await transcodeQueue.getJob(job.id!)
     const state = await j?.getState()
     if (state === "completed") return j!.returnvalue
     if (state === "failed") return { ok: false, error: j!.failedReason }
   }
   await job.remove().catch(() => {})
-  return { ok: false, error: "The worker didn't answer. Is it running?" }
+  return { ok: false, error: "The worker didn't answer. Is it running, or busy making a video copy?" }
 }
 
 // A thumbnail and search text for a version no browser uploaded (WebDAV, the

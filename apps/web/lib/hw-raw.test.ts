@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { videoArgs } from "./convert/rules.ts"
+import { hasEncoder, videoArgs } from "./convert/rules.ts"
 import { answer, parseMeta } from "./exiftool.ts"
 import { isRaw, MEDIA_NAME_RE } from "./file-rules.ts"
 import { parseQueues, takes } from "./worker-queues.ts"
@@ -19,7 +19,8 @@ test("videoArgs picks the encoder, device and quality flag per hardware mode", (
   assert.ok(qsv.pre.includes("qsv=hw") && qsv.vf.at(-1) === "format=qsv")
   assert.deepEqual(qsv.enc.slice(0, 2), ["-c:v", "hevc_qsv"])
   assert.ok(qsv.enc.includes("-global_quality"))
-  assert.deepEqual(videoArgs("nvenc", "h264", { crf: 20 }).enc, ["-c:v", "h264_nvenc", "-cq", "20"])
+  // -cq alone would cap NVENC at 2 Mb/s.
+  assert.deepEqual(videoArgs("nvenc", "h264", { crf: 20 }).enc, ["-c:v", "h264_nvenc", "-cq", "20", "-rc", "vbr", "-b:v", "0"])
   // A target bitrate replaces the quality flag.
   assert.deepEqual(videoArgs("nvenc", "h264", { kbps: 900 }).enc, ["-c:v", "h264_nvenc", "-b:v", "900k"])
 })
@@ -55,4 +56,12 @@ test("WORKER_QUEUES: blank means every queue, a list means only those", () => {
   const q = parseQueues("library, scan,transcode,convert")
   assert.ok(takes(q, "convert") && takes(q, "library") && !takes(q, "jobs") && !takes(q, "derive"))
   assert.ok(takes(null, "anything"))
+})
+
+test("hasEncoder reads ffmpeg -encoders, so AV1 on an old ffmpeg goes to software", () => {
+  const list = " V....D libx264              libx264 H.264\n V....D h264_vaapi           H.264/AVC (VAAPI)\n V....D h264_nvenc           NVIDIA NVENC\n"
+  assert.ok(hasEncoder(list, "vaapi", "h264"))
+  assert.ok(!hasEncoder(list, "vaapi", "av1"))
+  assert.ok(!hasEncoder(list, "nvenc", "av1"))
+  assert.ok(!hasEncoder(list, "qsv", "h264"))
 })

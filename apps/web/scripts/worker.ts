@@ -322,7 +322,8 @@ archives.on("failed", (job, e) =>
 // Data-saver video copies, one at a time: ffmpeg is heavy.
 const transcodes = new Worker(
   TRANSCODE_QUEUE,
-  (job) => transcode(job.data.nodeId),
+  // hw-test runs here, not in the app or the jobs worker: this is the process that encodes video, so it has the graphics device.
+  (job) => (job.name === "hw-test" ? hwTest(job.data.hw) : transcode(job.data.nodeId)),
   { connection: workerConnection(), concurrency: 1 }
 )
 transcodes.on("failed", (job, e) =>
@@ -436,8 +437,6 @@ const jobs = new Worker(
     if (job.name === "index") return index()
     if (job.name === "face-cluster") return faceCluster()
     if (job.name === "ocr-langs") return ocrLangs(job.data.langs)
-    // Runs here, not in the app: this is the process that has the graphics device.
-    if (job.name === "hw-test") return hwTest(job.data.hw)
     // Downloads the place names (Admin → System → Photos); also queued once when the worker starts with none.
     if (job.name === "geonames-refresh") return geonamesRefresh()
     const res = await fetch(`${app}/api/jobs`, {

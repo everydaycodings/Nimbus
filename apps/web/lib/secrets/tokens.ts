@@ -275,12 +275,13 @@ export async function lookupDevice(raw: string) {
       ip: secretDeviceCodes.ip,
       status: secretDeviceCodes.status,
       expiresAt: secretDeviceCodes.expiresAt,
+      createdAt: secretDeviceCodes.createdAt,
     })
     .from(secretDeviceCodes)
     .where(m)
   if (!r) return null
   const expired = r.expiresAt < new Date() && r.status === "pending"
-  return { deviceName: r.deviceName, scopes: r.scopes, ip: r.ip, status: expired ? "expired" : r.status }
+  return { deviceName: r.deviceName, scopes: r.scopes, ip: r.ip, status: expired ? "expired" : r.status, createdAt: r.createdAt }
 }
 
 export async function answerDevice(userId: string, raw: string, allow: boolean) {

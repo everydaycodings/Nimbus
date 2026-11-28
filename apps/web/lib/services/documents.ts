@@ -11,7 +11,7 @@ import sharp from "sharp"
 
 import { fail, withMember } from "@/lib/api"
 import { db } from "@/lib/db"
-import { docSenders, docTypes, docWatch, documents, nodes } from "@/lib/db/schema"
+import { docSenders, docTypes, docWatch, documents, fileVersions, nodes } from "@/lib/db/schema"
 import { recordSaved } from "@/lib/activity"
 import { notify } from "@/lib/notify"
 import { checkStorage, spaceLeft } from "@/lib/quota"
@@ -623,12 +623,15 @@ async function merge(me: Me, ids: string[], rawName?: string): Promise<Result & 
   const order = [...new Set(ids)]
   const rows = order.length
     ? await db
-        .select({ id: nodes.id, name: nodes.name, mime: nodes.mime, key: nodes.s3Key, size: nodes.size })
+        .select({ id: nodes.id, name: nodes.name, mime: nodes.mime, key: nodes.s3Key, size: nodes.size, scan: fileVersions.scanState })
         .from(nodes)
+        .leftJoin(fileVersions, eq(fileVersions.id, nodes.currentVersionId))
         .where(and(eq(nodes.ownerId, me.id), eq(nodes.kind, "file"), isNull(nodes.trashedAt), isNull(nodes.vaultId), inArray(nodes.id, order)))
     : []
   const files = order.flatMap((id) => rows.find((r) => r.id === id) ?? [])
   if (files.length < 1 || files.length !== order.length) return { error: "Some of those files are gone." }
+  const bad = files.find((f) => f.scan === "infected")
+  if (bad) return { error: `“${bad.name}” was blocked: it contains a virus.` }
   if (files.reduce((n, f) => n + f.size, 0) > MAX_MERGE) return { error: "Those files are too big to merge (100 MB at most)." }
   const out = await PDFDocument.create()
   for (const f of files) {

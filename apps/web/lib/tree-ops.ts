@@ -31,8 +31,10 @@ export function cleanName(raw: string) {
   const name = raw.trim()
   if (!name) return { error: "Enter a name." }
   if (name.length > 255) return { error: "Keep names under 255 characters." }
-  if (name === "." || name === ".." || /[/\\\0]/.test(name))
+  if (name === "." || name === ".." || /[/\\]/.test(name))
     return { error: "Names can't be . or .. or contain / or \\." }
+  // Tabs, newlines and other control characters break tab-separated tools (the bash CLI) and terminals.
+  if (/[\x00-\x1f\x7f]/.test(name)) return { error: "Names can't contain tabs, line breaks or other control characters." }
   return { name }
 }
 

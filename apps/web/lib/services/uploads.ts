@@ -598,6 +598,15 @@ export async function previewUrl(
   })
 }
 
+// The original bytes, for the CLIs' download (never a RAW's JPEG preview or a video copy), with the served
+// version's id and SHA-256 so a resumed download can tell its part file came from another version.
+export async function downloadUrl(me: Me, id: string, v?: string | null) {
+  const file = await openableFile(me.id, id, v)
+  if (!file?.versionId) return null
+  const [ver] = await db.select({ sha256: fileVersions.sha256 }).from(fileVersions).where(eq(fileVersions.id, file.versionId))
+  return { url: await presignGet(file.key, file.name), versionId: file.versionId, sha256: ver?.sha256 ?? null }
+}
+
 // Collabora's viewer for an office file, or null to use the built-in viewers.
 export async function officeFrame(
   me: Me,

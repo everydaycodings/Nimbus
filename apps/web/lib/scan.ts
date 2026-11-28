@@ -97,11 +97,16 @@ export async function release(kind: "file" | "transfer", id: string) {
     return row?.name
   }
   const [row] = await db
-    .select({ name: nodes.name })
+    .select({ name: nodes.name, key: fileVersions.s3Key })
     .from(fileVersions)
     .innerJoin(nodes, eq(nodes.id, fileVersions.nodeId))
     .where(and(eq(fileVersions.id, id), eq(fileVersions.scanState, "infected")))
-  if (row) await db.update(fileVersions).set({ scanState: "clean", scannedAt: new Date() }).where(eq(fileVersions.id, id))
+  // Copies share the bytes (and the verdict), so every version on the same object is released.
+  if (row)
+    await db
+      .update(fileVersions)
+      .set({ scanState: "clean", scannedAt: new Date() })
+      .where(and(eq(fileVersions.s3Key, row.key), eq(fileVersions.scanState, "infected")))
   return row?.name
 }
 

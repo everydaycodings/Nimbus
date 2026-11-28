@@ -291,6 +291,8 @@ export async function copyFrom(c: C, raw: string) {
   if (!node || node.kind !== "file") throw new S3Error("NoSuchKey", "The specified key does not exist.", 404)
   const v = await versionOf(node.currentVersionId)
   if (!v) throw new S3Error("NoSuchKey", "The specified key does not exist.", 404)
+  // A copy of infected bytes would come out unlocked under the new key.
+  if (v.scanState === "infected") throw new S3Error("AccessDenied", "This file was blocked: it contains a virus.", 403)
   // Any failed condition is a 412 here, a 304 included.
   if (conditions(c, "x-amz-copy-source-", `"${etagOf(v)}"`, v.createdAt))
     throw new S3Error("PreconditionFailed", "At least one of the pre-conditions you specified did not hold.", 412)

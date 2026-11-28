@@ -8,7 +8,7 @@
 #        nimbus.sh kms encrypt|decrypt|sign|verify --key K [--in FILE | --text S | stdin] [--context S] [--signature SIG] [--out FILE]
 #        nimbus.sh kms keys
 #        nimbus.sh upload PATH... [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
-#        nimbus.sh download REMOTE [LOCAL] | ls [REMOTE] | mkdir REMOTE | rm REMOTE | mv SRC DST | sync LOCALDIR REMOTEDIR [--dry-run]
+#        nimbus.sh download REMOTE [LOCAL] | ls [REMOTE] | mkdir REMOTE | rm REMOTE | mv SRC DST | sync LOCALDIR REMOTEDIR [--dry-run] [--force]
 # Env: NIMBUS_TOKEN (or ~/.config/nimbus/config.json from `nimbus login`), NIMBUS_SERVER, NIMBUS_PROJECT, NIMBUS_ENV.
 # ./.nimbus.json (from `nimbus init`) gives project, env, path and server when nothing else does.
 set -euo pipefail
@@ -18,7 +18,7 @@ cmd=${1:-}
 if [ -n "$cmd" ]; then shift; else die "usage: nimbus.sh run|export|agent|ssh|dynamic|kms|upload|download|ls|mkdir|rm|mv|sync [options] (see the top of this file)" 2; fi
 project=${NIMBUS_PROJECT:-}; env=${NIMBUS_ENV:-}; path=; fmt=
 out=; onchange=; interval=30; once=; principal=; ttl=; key=; prefix=DB_; infile=; text=; has_text=; context=; signature=; server_flag=
-to=; jobs=4; photos=; albums=; takeout=; dryrun=
+to=; jobs=4; photos=; albums=; takeout=; dryrun=; force=
 pos=()
 opt() { # opt NAME VALUE
   case $1 in
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --) shift; break ;;
     --once) once=1 ;;
-    --photos) photos=1 ;; --album-per-folder) albums=1 ;; --takeout) takeout=1 ;; --dry-run) dryrun=1 ;;
+    --photos) photos=1 ;; --album-per-folder) albums=1 ;; --takeout) takeout=1 ;; --dry-run) dryrun=1 ;; --force) force=1 ;;
     -j) [ $# -ge 2 ] || die "-j needs a value" 2; jobs=$2; shift ;;
     -j[0-9]*) jobs=${1#-j} ;;
     --*=*) opt "${1%%=*}" "${1#*=}" ;;
@@ -86,8 +86,11 @@ jrows() {
   local a=$1; shift
   if command -v jq >/dev/null; then jq -r --arg a "$a" '$ARGS.positional as $f | .[$a][] | [.[$f[]] | tostring] | @tsv' --args "$@"
   else python3 -c 'import sys,json
+def s(v):
+    v=v if isinstance(v,str) else json.dumps(v)
+    return v.replace("\\","\\\\").replace("\t","\\t").replace("\n","\\n").replace("\r","\\r")
 d=json.load(sys.stdin)
-for x in d[sys.argv[1]]: print("\t".join(str(x.get(f)) for f in sys.argv[2:]))' "$a" "$@"; fi
+for x in d[sys.argv[1]]: print("\t".join(s(x.get(f)) for f in sys.argv[2:]))' "$a" "$@"; fi
 }
 # jbody s:KEY=VALUE n:KEY=NUMBER a:KEY=v1,v2 ...: a JSON object.
 jbody() {
@@ -336,10 +339,10 @@ resolve() {
   rid=$(jget id <"$body"); rkind=$(jget kind <"$body"); rname=$(jget name <"$body"); rsize=$(jget size <"$body")
 }
 mustresolve() { resolve "$1" || die "Not found: /$1"; }
-tree_tsv() { # FOLDER_ID: id, path, kind, size, sha256 ("-" when none) of everything below
+tree_tsv() { # FOLDER_ID: id, path, kind, size, sha256, versionId ("-" when none) of everything below
   fcall GET "/tree${1:+?folder=$1}"
   [ "$(jget truncated <"$body")" != true ] || die "That folder is too big to handle in one go."
-  jrows entries id path kind size sha256 <"$body" | sed 's/\t\(null\|None\)$/\t-/'
+  jrows entries id path kind size sha256 versionId <"$body" | awk -F'\t' -v OFS='\t' '{ for (i = 5; i <= 6; i++) if ($i == "null" || $i == "") $i = "-"; print }'
 }
 
 # ---- pure rules ----
@@ -405,14 +408,25 @@ companion() { # DIR NAME: the photo a live .MOV/.MP4 or an .xmp sidecar belongs 
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
 month() { date -d "@$1" +Camera/%Y/%m 2>/dev/null || date -r "$1" +Camera/%Y/%m; }
 
-# collect TO PHOTOS TAKEOUT ALBUMS PATH...: the manifest on stdout, one line per file:
+# collect TO PHOTOS TAKEOUT ALBUMS STRICT PATH...: the manifest on stdout, one line per file:
 # local, remote, size, sha ("-" = not yet), album ("-"), meta json ("-"), separated by tabs.
+# "skipped" lines go to fd 3. Symlinks inside a folder are skipped, never followed (no loops), and so are names with
+# a tab or a newline (the manifest is tab-separated). STRICT (sync): a folder it can't read stops everything, so a
+# file it couldn't see isn't trashed on the server.
 collect() {
-  local to=$1 photos=$2 takeout=$3 albums=$4 a abs base f; shift 4
+  local to=$1 photos=$2 takeout=$3 albums=$4 strict=$5 a abs base f; shift 5
   for a in "$@"; do
     if [ -d "$a" ]; then
       abs=$(cd "$a" && pwd); base=${abs##*/}
-      find -L "$abs" -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' f; do collect_one "$f" "$base/${f#"$abs"/}"; done
+      # LC_ALL=C: GNU find quotes the path 'like this' ("find: '/a/b': Permission denied"); BSD find doesn't.
+      if ! LC_ALL=C find "$abs" -type f -print0 >"$wd/found" 2>"$wd/finderr" && [ -n "$strict" ]; then
+        die "Can't read $(sed -n "1{s/^find: //;s/: [^:]*\$//;s/^'\(.*\)'\$/\1/;p;}" "$wd/finderr"). Nothing was changed."
+      fi
+      find "$abs" -type l -print0 2>/dev/null | LC_ALL=C sort -z | while IFS= read -r -d '' f; do printf 'skipped symlink %s\n' "$f" >&3; done || true
+      LC_ALL=C sort -z "$wd/found" | while IFS= read -r -d '' f; do
+        case $f in *$'\t'* | *$'\n'*) printf 'skipped %s: names with a tab or a newline are not supported\n' "$f" >&3; continue ;; esac
+        collect_one "$f" "$base/${f#"$abs"/}"
+      done
     elif [ -f "$a" ]; then
       abs=$(cd "$(dirname "$a")" && pwd)/${a##*/}
       collect_one "$abs" "${a##*/}"
@@ -555,26 +569,33 @@ summary() {
 files_upload() {
   [ ${#pos[@]} -gt 0 ] || die "Usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]" 2
   [ -z "$photos" ] || [ -z "$to" ] || die "Use --photos or --to, not both." 2
-  collect "$(cleanremote "$to")" "$photos" "$takeout" "$albums" "${pos[@]}" >"$wd/manifest"
+  collect "$(cleanremote "$to")" "$photos" "$takeout" "$albums" "" "${pos[@]}" 3>&1 >"$wd/manifest"
   nup=0; nskip=0; nfail=0
   [ ! -s "$wd/manifest" ] || upload_all "$wd/manifest" 1 "$photos" rename
   summary
 }
 
-fetch_to() { # ID DEST SIZE: resumable with Range
-  local id=$1 dest=$2 size=$3 part=$2.nimbus-part have u i rc
+# fetch_to ID DEST SIZE [VERSION]: the original bytes (?download=1: a RAW's own file, not its preview), resumable with
+# Range. A part file left from another version would splice two versions, so the result is checked against the served
+# version's SHA-256 and started over on a mismatch.
+fetch_to() {
+  local id=$1 dest=$2 size=$3 vid=${4:-} part=$2.nimbus-part have u s i rc
+  [ "$vid" != - ] || vid=
   mkdir -p "$(dirname "$dest")"
   if [ "$size" = 0 ]; then : >"$dest"; return 0; fi
   for i in 1 2 3 4; do
     have=0; [ ! -f "$part" ] || have=$(wc -c <"$part" | tr -d ' ')
     if [ "$have" -gt "$size" ]; then rm -f "$part"; have=0; fi
+    fcall GET "/items/$id/preview?download=1${vid:+&v=$vid}"; u=$(jget url <"$body"); s=$(jget sha256 <"$body")
     if [ "$have" -lt "$size" ]; then
-      fcall GET "/items/$id/preview"; u=$(jget url <"$body")
       rc=0; curl -fsSL ${have:+-C -} -o "$part" "$u" 2>/dev/null || rc=$?
       # The server ignored the range: start over.
       if [ "$rc" = 33 ]; then rm -f "$part"; curl -fsSL -o "$part" "$u" 2>/dev/null || rc=$?; fi
     fi
-    if [ -f "$part" ] && [ "$(wc -c <"$part" | tr -d ' ')" = "$size" ]; then mv -f "$part" "$dest"; return 0; fi
+    if [ -f "$part" ] && [ "$(wc -c <"$part" | tr -d ' ')" = "$size" ]; then
+      if [ -z "$s" ] || [ "$(hashline <"$part")" = "$s" ]; then mv -f "$part" "$dest"; return 0; fi
+      rm -f "$part"
+    fi
     sleep "$i"
   done
   return 1
@@ -592,11 +613,11 @@ files_download() {
   base=${pos[1]:-${rname:-files}}
   mkdir -p "$base"
   tree_tsv "$rid" >"$wd/tree"
-  while IFS=$'\t' read -r id path kind size sha; do
+  while IFS=$'\t' read -r id path kind size sha vid; do
     dest=$base/$path
     if [ "$kind" = folder ]; then mkdir -p "$dest"; continue; fi
     if [ -f "$dest" ] && [ "$(wc -c <"$dest" | tr -d ' ')" = "$size" ]; then echo "skipped $dest"; continue; fi
-    if fetch_to "$id" "$dest" "$size"; then echo "downloaded $dest ($size)"; else failed=$((failed + 1)); echo "failed $dest: couldn't download"; fi
+    if fetch_to "$id" "$dest" "$size" "$vid"; then echo "downloaded $dest ($size)"; else failed=$((failed + 1)); echo "failed $dest: couldn't download"; fi
   done <"$wd/tree"
   [ "$failed" = 0 ] || exit 1
 }
@@ -656,11 +677,13 @@ files_mv() {
 
 files_sync() {
   [ -n "${pos[0]:-}" ] && [ ${#pos[@]} -ge 2 ] || die "Usage: nimbus sync <local dir> <remote dir> [--dry-run]" 2
-  [ -d "${pos[0]}" ] || die "Not a folder: ${pos[0]}" 2
   local remote root abs c ids full
   remote=$(cleanremote "${pos[1]}")
+  [ -n "$remote" ] || [ -n "$force" ] || die "That would mirror into the whole of My files and trash everything else there. Name a folder, or add --force." 2
+  [ -d "${pos[0]}" ] || die "Not a folder: ${pos[0]}" 2
   abs=$(cd "${pos[0]}" && pwd); root=${abs##*/}/
-  collect "" "" "" "" "${pos[0]}" | awk -F'\t' -v OFS='\t' -v root="$root" '{ $2 = substr($2, length(root) + 1); print }' >"$wd/manifest"
+  collect "" "" "" "" 1 "${pos[0]}" 3>&1 >"$wd/m0"
+  awk -F'\t' -v OFS='\t' -v root="$root" '{ $2 = substr($2, length(root) + 1); print }' "$wd/m0" >"$wd/manifest"
   hash_manifest "$wd/manifest" "$wd/h"
   awk -F'\t' '$4 == "-" { bad = 1 } END { exit bad }' "$wd/h" || die "Couldn't read some local files."
   : >"$wd/R"

@@ -121,6 +121,7 @@ nimbus upload report.pdf photos/ notes.md --to Inbox
 - Four files go up at a time; `-j 8` makes it eight.
 - Big files go up in pieces. If the connection drops or you press Ctrl-C, run the same command again and it carries on where it stopped.
 - A file whose bytes are already somewhere in your files is skipped, so a rerun only sends what's new. A different file with the same name gets a new name, like `report (1).pdf`.
+- Symlinks inside a folder are skipped, never followed, and each prints a `skipped symlink` line. A symlink you name on the command line is followed.
 
 ### Photos
 
@@ -148,7 +149,7 @@ nimbus download Backup/taxes ~/restore
 nimbus download Backup/taxes/2025.pdf
 ```
 
-A folder comes down whole. Without a local path, it lands in the current folder. A rerun continues files that stopped halfway and skips ones already complete.
+A folder comes down whole. Without a local path, it lands in the current folder. A rerun continues files that stopped halfway and skips ones already complete. You get the original bytes (a camera RAW file, not its preview), and each file is checked against the server's SHA-256, so a half-finished file from an older version starts over instead of mixing the two.
 
 ### Look around and tidy up
 
@@ -178,6 +179,10 @@ Makes the server folder match the local one: new and changed files go up, and fi
 ```
 
 Sync compares contents, not dates. It only goes one way: changes made on the server are overwritten at the next run.
+
+- If a local file or folder can't be read, sync stops before changing anything, so nothing on the server is trashed because sync couldn't see it.
+- Symlinks are skipped, as with `upload`.
+- `nimbus sync ~/dir /` would mirror into the whole of My files, so it needs `--force`.
 
 ## Secrets
 

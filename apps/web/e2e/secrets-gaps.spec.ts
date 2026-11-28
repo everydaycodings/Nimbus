@@ -38,7 +38,7 @@ const put = async (page: Page, p: { id: string; envs: Record<string, string> }, 
 async function cliToken(page: Page, baseURL: string) {
   const cli = await pwRequest.newContext({ baseURL })
   const start = await (await cli.post(`${API}/auth/device/start`, { data: { deviceName: unique("gaps-cli") } })).json()
-  expect((await page.request.post(`${API}/auth/device/approve`, { data: { code: start.userCode, allow: true } })).status()).toBe(200)
+  expect((await page.request.post(`${API}/auth/device/approve`, { data: { code: start.userCode, allow: true }, headers: { origin: new URL(baseURL!).origin } })).status()).toBe(200)
   const token = (await (await cli.post(`${API}/auth/device/poll`, { data: { pollToken: start.pollToken } })).json()).token as string
   await cli.dispose()
   expect(token).toMatch(/^nmu_/)

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -23,7 +24,7 @@ import (
 )
 
 func init() {
-	for _, f := range []string{"photos", "album-per-folder", "takeout", "dry-run"} {
+	for _, f := range []string{"photos", "album-per-folder", "takeout", "dry-run", "force"} {
 		boolFlags[f] = true
 	}
 }
@@ -46,11 +47,12 @@ type rnode struct {
 	Size float64 `json:"size"`
 }
 type treeEntry struct {
-	ID     string  `json:"id"`
-	Path   string  `json:"path"`
-	Kind   string  `json:"kind"`
-	Size   float64 `json:"size"`
-	Sha256 *string `json:"sha256"`
+	ID        string  `json:"id"`
+	Path      string  `json:"path"`
+	Kind      string  `json:"kind"`
+	Size      float64 `json:"size"`
+	Sha256    *string `json:"sha256"`
+	VersionID *string `json:"versionId"` // the version the tree saw: a folder download asks for exactly that one
 }
 type localFile struct {
 	rel, sha string
@@ -58,7 +60,29 @@ type localFile struct {
 }
 type counts struct{ uploaded, skipped, failed int }
 
+// API calls and tus chunks (8 MB at most): one plain timeout.
 var httpClient = &http.Client{Timeout: 5 * time.Minute}
+
+// Downloads can take hours, so no overall timeout: the headers must come within a minute, and the body
+// may not stall for longer than dlIdle (idleReader).
+var dlClient = func() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = time.Minute
+	return &http.Client{Transport: t}
+}()
+
+const dlIdle = 2 * time.Minute
+
+// Each Read pushes the stall timer back; when it fires, the request's context is cancelled.
+type idleReader struct {
+	r io.Reader
+	t *time.Timer
+}
+
+func (i idleReader) Read(p []byte) (int, error) {
+	i.t.Reset(dlIdle)
+	return i.r.Read(p)
+}
 
 // ---- pure rules (tested in files_test.go) ----
 
@@ -236,15 +260,22 @@ type listing struct {
 }
 
 // The files to send for `upload`: each argument is a file (kept by name) or a folder (kept with its tree).
-func collectJobs(args []string, to string, photos, takeout, albums bool) ([]*job, error) {
+// Symlinks inside a folder are skipped (a "skipped symlink" line), never followed, so a link loop can't recurse.
+// `strict` (sync): anything that can't be read stops it, so a file it couldn't see isn't trashed on the server.
+func collectJobs(args []string, to string, photos, takeout, albums, strict bool) ([]*job, error) {
 	var jobs []*job
 	lists := map[string]*listing{}
+	unreadable := ""
+	var links []string
 	names := func(d string) *listing {
 		if l, ok := lists[d]; ok {
 			return l
 		}
 		l := &listing{set: map[string]bool{}}
-		es, _ := os.ReadDir(d)
+		es, err := os.ReadDir(d)
+		if err != nil && unreadable == "" {
+			unreadable = d
+		}
 		for _, e := range es {
 			l.sorted = append(l.sorted, e.Name())
 			l.set[e.Name()] = true
@@ -304,13 +335,22 @@ func collectJobs(args []string, to string, photos, takeout, albums bool) ([]*job
 	}
 	var walk func(abs, rel string) error
 	walk = func(abs, rel string) error {
-		for _, n := range names(abs).sorted {
+		l := names(abs)
+		if strict && unreadable != "" {
+			return failf(1, "Can't read %s. Nothing was changed.", unreadable)
+		}
+		for _, n := range l.sorted {
 			p := filepath.Join(abs, n)
-			st, err := os.Stat(p)
+			st, err := os.Lstat(p)
 			if err != nil {
+				if strict {
+					return failf(1, "Can't read %s. Nothing was changed.", p)
+				}
 				continue
 			}
-			if st.IsDir() {
+			if st.Mode()&os.ModeSymlink != 0 {
+				links = append(links, p)
+			} else if st.IsDir() {
 				if err := walk(p, rel+"/"+n); err != nil {
 					return err
 				}
@@ -337,6 +377,10 @@ func collectJobs(args []string, to string, photos, takeout, albums bool) ([]*job
 				return nil, err
 			}
 		}
+	}
+	// Printed once everything was read, so a stopped sync prints none.
+	for _, p := range links {
+		fmt.Printf("skipped symlink %s\n", p)
 	}
 	return jobs, nil
 }
@@ -568,7 +612,7 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 		return cnt, nil
 	}
 	var inst struct{ TusUrl string }
-	if res, err := http.Get(c.server + "/api/v1/instance"); err == nil {
+	if res, err := httpClient.Get(c.server + "/api/v1/instance"); err == nil {
 		_ = json.NewDecoder(res.Body).Decode(&inst)
 		res.Body.Close()
 	}
@@ -734,7 +778,7 @@ func uploadCmd(flags map[string]string, pos []string) error {
 	if err != nil {
 		return err
 	}
-	jobs, err := collectJobs(paths, to, flags["photos"] != "", flags["takeout"] != "", flags["album-per-folder"] != "")
+	jobs, err := collectJobs(paths, to, flags["photos"] != "", flags["takeout"] != "", flags["album-per-folder"] != "", false)
 	if err != nil {
 		return err
 	}
@@ -753,7 +797,10 @@ func uploadCmd(flags map[string]string, pos []string) error {
 
 // ---- download ----
 
-func fetchTo(c ctx, id, dest string, size int64) error {
+// The original bytes (?download=1: a RAW's own file, not its preview), of `version` when given (a folder's tree).
+// A part file left from another version would splice two versions, so the result is checked against the
+// served version's SHA-256 and started over on a mismatch.
+func fetchTo(c ctx, id, dest string, size int64, version *string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -771,16 +818,27 @@ func fetchTo(c ctx, id, dest string, size int64) error {
 				os.Remove(part)
 				have = 0
 			}
+			q := "/items/" + id + "/preview?download=1"
+			if version != nil && *version != "" {
+				q += "&v=" + url.QueryEscape(*version)
+			}
+			var p struct {
+				Url    string
+				Sha256 *string
+			}
+			if _, err := fcall(c, "GET", q, nil, &p); err != nil {
+				return fail{err.Error(), 1}
+			}
 			if have < size {
-				var p struct{ Url string }
-				if _, err := fcall(c, "GET", "/items/"+id+"/preview", nil, &p); err != nil {
-					return fail{err.Error(), 1}
-				}
-				req, _ := http.NewRequest("GET", p.Url, nil)
+				dctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				idle := time.AfterFunc(dlIdle, cancel)
+				defer idle.Stop()
+				req, _ := http.NewRequestWithContext(dctx, "GET", p.Url, nil)
 				if have > 0 {
 					req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 				}
-				res, err := (&http.Client{}).Do(req)
+				res, err := dlClient.Do(req)
 				if err != nil {
 					return err
 				}
@@ -796,7 +854,7 @@ func fetchTo(c ctx, id, dest string, size int64) error {
 				if err != nil {
 					return err
 				}
-				_, err = io.Copy(out, res.Body)
+				_, err = io.Copy(out, idleReader{res.Body, idle})
 				out.Close()
 				if err != nil {
 					return err
@@ -804,6 +862,12 @@ func fetchTo(c ctx, id, dest string, size int64) error {
 			}
 			if st, err := os.Stat(part); err != nil || st.Size() != size {
 				return fmt.Errorf("short download")
+			}
+			if p.Sha256 != nil && *p.Sha256 != "" {
+				if got, err := sha256File(part); err != nil || got != *p.Sha256 {
+					os.Remove(part)
+					return fmt.Errorf("the downloaded file doesn't match the server's (it changed meanwhile)")
+				}
 			}
 			return os.Rename(part, dest)
 		}()
@@ -841,7 +905,7 @@ func downloadCmd(flags map[string]string, pos []string) error {
 				dest = filepath.Join(dest, node.Name)
 			}
 		}
-		if err := fetchTo(c, idOf(node), dest, int64(node.Size)); err != nil {
+		if err := fetchTo(c, idOf(node), dest, int64(node.Size), nil); err != nil {
 			return err
 		}
 		fmt.Printf("downloaded %s (%d)\n", dest, int64(node.Size))
@@ -879,7 +943,7 @@ func downloadCmd(flags map[string]string, pos []string) error {
 			fmt.Printf("skipped %s\n", dest)
 			continue
 		}
-		if err := fetchTo(c, e.ID, dest, int64(e.Size)); err != nil {
+		if err := fetchTo(c, e.ID, dest, int64(e.Size), e.VersionID); err != nil {
 			failed++
 			fmt.Printf("failed %s: %v\n", dest, err)
 		} else {
@@ -1102,10 +1166,13 @@ func syncCmd(flags map[string]string, pos []string) error {
 	if err != nil {
 		return err
 	}
+	if remote == "" && flags["force"] == "" {
+		return failf(2, "That would mirror into the whole of My files and trash everything else there. Name a folder, or add --force.")
+	}
 	if st, err := os.Stat(pos[1]); err != nil || !st.IsDir() {
 		return failf(2, "Not a folder: %s", pos[1])
 	}
-	jobs, err := collectJobs([]string{pos[1]}, "", false, false, false)
+	jobs, err := collectJobs([]string{pos[1]}, "", false, false, false, true)
 	if err != nil {
 		return err
 	}
@@ -1115,10 +1182,13 @@ func syncCmd(flags map[string]string, pos []string) error {
 		j.remote = strings.TrimPrefix(j.remote, root)
 	}
 	var hashErr error
+	var hashMu sync.Mutex
 	forEach(jobs, jobsOf(flags), func(j *job) {
 		sha, err := sha256File(j.local)
 		if err != nil {
+			hashMu.Lock()
 			hashErr = err
+			hashMu.Unlock()
 			return
 		}
 		j.sha = sha

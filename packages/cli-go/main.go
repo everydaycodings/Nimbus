@@ -76,6 +76,7 @@ Files (sign in with nimbus login; every command works in the Node, Go and bash c
   download <remote> [local]    resumable; a folder comes down whole
   ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
   sync <local dir> <remote dir> [--dry-run]   one-way mirror; remote extras go to the trash, never deleted for good
+                                              (the whole of My files, "/", only with --force)
 Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
 
 var boolFlags = map[string]bool{"plain": true, "once": true, "help": true}

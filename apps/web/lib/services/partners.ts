@@ -169,7 +169,8 @@ export async function saveCopy(
           .from(nodes)
           .innerJoin(fileVersions, eq(fileVersions.id, nodes.currentVersionId))
           .innerJoin(user, eq(user.id, nodes.ownerId))
-          .where(and(inArray(nodes.id, ok), isNotNull(nodes.s3Key)))
+          // Infected photos are skipped: a copy would come out unlocked under a new key.
+          .where(and(inArray(nodes.id, ok), isNotNull(nodes.s3Key), sql`${fileVersions.scanState} is distinct from 'infected'`))
       : []
   ).map((f) => ({ ...f, key: f.key! }))
   if (!files.length) return { error: "Those photos aren't available anymore." }

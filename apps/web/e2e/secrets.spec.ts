@@ -251,6 +251,7 @@ test("signing in the command line from the approve page", async ({ page, baseURL
   await page.goto(new URL(start.verifyUrl).pathname + new URL(start.verifyUrl).search)
   await expect(page.getByRole("region", { name: "Approve sign-in" }).getByText(device)).toBeVisible()
   await expect(page.getByTestId("device-code")).toHaveText(start.userCode)
+  await page.getByRole("checkbox", { name: "This code matches the one in my terminal" }).check()
   await page.getByRole("button", { name: "Approve" }).click()
   await expect(page.getByText(/Approved/)).toBeVisible()
 

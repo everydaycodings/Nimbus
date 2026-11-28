@@ -8,6 +8,12 @@ import { listCliTokens, lookupDevice, tokenPolicy } from "@/lib/secrets/tokens"
 import { requireMember } from "@/lib/session"
 
 export const metadata = { title: "Command line · Nimbus" }
+
+// When the terminal asked, in words: a code from long ago is a reason to refuse.
+const started = (at: Date) => {
+  const m = Math.floor((Date.now() - at.getTime()) / 60_000)
+  return m < 1 ? "just now" : m === 1 ? "1 minute ago" : `${m} minutes ago`
+}
 export const dynamic = "force-dynamic"
 
 // The one guide for the `nimbus` command line (docs/cli.md, kept in content/cli-guide.md): install, sign in,
@@ -39,7 +45,7 @@ export default async function CliPage({ searchParams }: { searchParams: Promise<
           An admin turned the command line off on this server. Sign-ins and downloads are paused.
         </p>
       )}
-      {code && pol.cli && <ApproveBox code={code} device={device} />}
+      {code && pol.cli && <ApproveBox code={code} device={device && { ...device, started: started(device.createdAt) }} />}
       <GuidePage file="cli-guide.md" slots={{ downloads: <Downloads binaries={binaries} />, devices: <Devices tokens={tokens} /> }} />
     </div>
   )

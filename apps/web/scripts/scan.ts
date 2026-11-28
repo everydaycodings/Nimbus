@@ -25,7 +25,7 @@ export async function scan(job: { versionId?: string; transferFile?: string }) {
   else if (tooBig(Number(f.size), Number(s.max))) verdict = { state: "too_big" }
   else {
     try {
-      verdict = await scanStream((await getStream(f.key)) as unknown as AsyncIterable<Uint8Array>)
+      verdict = await scanStream(async () => (await getStream(f.key)) as unknown as AsyncIterable<Uint8Array>)
     } catch (e) {
       // Gone from the bucket: nothing to scan, and the sweep must not retry it forever.
       if ((e as Error).name !== "NoSuchKey") throw e
@@ -33,8 +33,10 @@ export async function scan(job: { versionId?: string; transferFile?: string }) {
     }
   }
   const table = sql(job.transferFile ? "transfer_files" : "file_versions")
-  await sql`update ${table} set scan_state = ${verdict.state}, scan_virus = ${verdict.virus ?? null}, scanned_at = now() where id = ${id}`
-  if (verdict.state === "infected" && f.state !== "infected") await enqueue("virus-found", job)
+  // An admin's "Not a virus" (clean with a virus name) wins over a rescan that was already running.
+  const done = await sql`update ${table} set scan_state = ${verdict.state}, scan_virus = ${verdict.virus ?? null}, scanned_at = now()
+    where id = ${id} and not (scan_state is not distinct from 'clean' and scan_virus is not null) returning id`
+  if (done.length && verdict.state === "infected" && f.state !== "infected") await enqueue("virus-found", job)
 }
 
 // Up to 50 versions and 50 transfer files a minute, newest first, unchecked ones before rescans.

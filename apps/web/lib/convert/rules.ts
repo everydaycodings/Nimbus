@@ -108,6 +108,11 @@ const VCODEC = {
 } as const
 
 export const HW_MODES = ["off", "vaapi", "nvenc", "qsv"] as const
+
+// Can this ffmpeg encode `codec` on `hw`? `encoders`: the output of `ffmpeg -hide_banner -encoders`. An older ffmpeg
+// (Debian bookworm's 5.1) has no av1_vaapi or av1_nvenc, so AV1 goes straight to software there.
+export const hasEncoder = (encoders: string, hw: Hw, codec: "h264" | "h265" | "av1") =>
+  new RegExp(`^\\s*V\\S*\\s+${VCODEC[hw][codec]}\\s`, "m").test(encoders)
 const DRI = "/dev/dri/renderD128"
 
 // The video-encoder part of an ffmpeg command for one hardware mode: `pre` goes before -i, `vf` joins the filter chain
@@ -121,7 +126,11 @@ export function videoArgs(hw: Hw, codec: "h264" | "h265" | "av1" = "h264", o: { 
   if (hw === "off") {
     if (!o.kbps) enc.push("-crf", q)
     enc.push(...(codec === "av1" ? ["-preset", "8"] : ["-preset", "veryfast"]), "-pix_fmt", "yuv420p")
-  } else if (!o.kbps) enc.push(hw === "vaapi" ? "-qp" : hw === "qsv" ? "-global_quality" : "-cq", q)
+  } else if (!o.kbps) {
+    enc.push(hw === "vaapi" ? "-qp" : hw === "qsv" ? "-global_quality" : "-cq", q)
+    // NVENC caps a -cq encode at its default 2 Mb/s unless the bitrate is lifted.
+    if (hw === "nvenc") enc.push("-rc", "vbr", "-b:v", "0")
+  }
   return { pre, vf, enc }
 }
 

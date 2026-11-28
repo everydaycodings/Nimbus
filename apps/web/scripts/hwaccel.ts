@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
-import { HW_MODES, videoArgs, type Hw } from "../lib/convert/rules.ts"
+import { HW_MODES, hasEncoder, videoArgs, type Hw } from "../lib/convert/rules.ts"
 import { nice } from "../lib/nice.ts"
 import { sql } from "./indexer.ts"
 
@@ -22,18 +22,37 @@ export const stderrTail = (e: unknown) => {
 
 const setError = (error: string | null) => sql`update settings set hwaccel_error = ${error} where hwaccel_error is distinct from ${error}`
 
-// Runs `go` with the chosen hardware; if that fails, once more in software, and the reason is kept for the admin page.
-// A success on hardware clears the reason. `keep`: errors that are not the hardware's fault (a cancelled job) pass through.
-export async function withHw<T>(hw: Hw, go: (hw: Hw) => Promise<T>, keep: (e: unknown) => boolean = () => false): Promise<T> {
-  if (hw === "off") return go("off")
+// What this ffmpeg can encode, read once per worker.
+let encoders: Promise<string> | undefined
+const encoderList = () =>
+  (encoders ??= run("ffmpeg", ["-hide_banner", "-encoders"]).then(
+    (r) => r.stdout,
+    () => ((encoders = undefined), "")
+  ))
+
+// ffmpeg killed by its timeout (execFile sets `killed`): retrying in software would double a long wait.
+const timedOut = (e: unknown) => Boolean((e as { killed?: boolean })?.killed)
+
+// Runs `go` with the chosen hardware; if that fails, once more in software. The hardware is blamed (the reason kept
+// for the admin page) only when software then succeeds: when both fail, it was the input. A success on hardware clears
+// the reason. `keep`: errors that are not the hardware's fault (a cancelled job) pass through, as does a timeout.
+// A codec this ffmpeg has no hardware encoder for (AV1 on an older ffmpeg) goes straight to software, nothing recorded.
+export async function withHw<T>(
+  hw: Hw,
+  go: (hw: Hw) => Promise<T>,
+  keep: (e: unknown) => boolean = () => false,
+  codec: "h264" | "h265" | "av1" = "h264"
+): Promise<T> {
+  if (hw === "off" || !hasEncoder(await encoderList(), hw, codec)) return go("off")
   try {
     const r = await go(hw)
     await setError(null)
     return r
   } catch (e) {
-    if (keep(e)) throw e
+    if (keep(e) || timedOut(e)) throw e
+    const r = await go("off")
     await setError(stderrTail(e))
-    return go("off")
+    return r
   }
 }
 

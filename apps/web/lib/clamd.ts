@@ -27,17 +27,21 @@ export async function ping() {
 // "ClamAV 1.4.2/27000/Tue Nov 25 ..."
 export const version = () => command("VERSION")
 
-// Streams `body` to clamd and returns its verdict. `idleMs` is how long clamd may stay silent
-// (a big archive can take a while, but reading the bucket keeps data moving).
-export function scanStream(body: AsyncIterable<Uint8Array>, idleMs = 120_000) {
+// Streams the body `open` gives to clamd and returns its verdict. `idleMs` is how long clamd may stay silent
+// (a big archive can take a while, but reading the bucket keeps data moving). The body is opened only once
+// clamd is connected and destroyed on any failure, so a clamd outage doesn't leak bucket sockets.
+type Body = AsyncIterable<Uint8Array> & { destroy?: () => void }
+export function scanStream(open: () => Promise<Body>, idleMs = 120_000) {
   return new Promise<Verdict>((resolve, reject) => {
     const sock = connect(address())
     let reply = ""
     let done = false
+    let body: Body | undefined
     const finish = (err?: Error) => {
       if (done) return
       done = true
       sock.destroy()
+      body?.destroy?.()
       if (err) return reject(err)
       try {
         resolve(parseReply(reply))
@@ -55,6 +59,8 @@ export function scanStream(body: AsyncIterable<Uint8Array>, idleMs = 120_000) {
     sock.on("close", () => finish(reply ? undefined : new Error("clamd closed the connection.")))
     sock.on("connect", async () => {
       try {
+        body = await open()
+        if (done) return body.destroy?.()
         sock.write("zINSTREAM\0")
         for await (const chunk of body) {
           if (done) return

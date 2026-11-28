@@ -45,3 +45,35 @@ test("needsScan: pending, or clean for over a week while under a month old", () 
   assert.equal(needsScan({ state: "clean", virus: "Eicar", scannedAt: d(8), createdAt: d(20) }, now), false)
   assert.equal(needsScan({ state: "infected", scannedAt: d(40), createdAt: d(20) }, now), false)
 })
+
+test("scanStream: with clamd down the bucket stream is never opened; a failed scan destroys it", async () => {
+  const { createServer } = await import("node:net")
+  const { scanStream } = await import("./clamd.ts")
+  // Nothing listens on a port we just closed.
+  const probe = createServer()
+  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r))
+  const port = (probe.address() as { port: number }).port
+  await new Promise((r) => probe.close(r))
+  process.env.CLAMD_HOST = "127.0.0.1"
+  process.env.CLAMD_PORT = String(port)
+  let opened = false
+  await assert.rejects(scanStream(async () => ((opened = true), [])))
+  assert.equal(opened, false)
+  // clamd hangs up after the command: the body opened for it is destroyed.
+  const rude = createServer((s) => s.once("data", () => s.destroy()))
+  await new Promise<void>((r) => rude.listen(0, "127.0.0.1", r))
+  process.env.CLAMD_PORT = String((rude.address() as { port: number }).port)
+  let destroyed = false
+  const body = Object.assign(
+    (async function* () {
+      for (;;) {
+        yield new Uint8Array(65536)
+        await new Promise((r) => setTimeout(r, 5))
+      }
+    })(),
+    { destroy: () => void (destroyed = true) }
+  )
+  await assert.rejects(scanStream(async () => body))
+  assert.equal(destroyed, true)
+  rude.close()
+})
