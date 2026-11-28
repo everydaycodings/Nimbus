@@ -39,7 +39,7 @@ export const PhotoTile = memo(function PhotoTile({
   const live = isLive(photo) && selected === undefined
   const [clip, setClip] = useState(0)
   const ended = useCallback(() => setClip(0), [])
-  const when = new Date(photo.takenAt).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
+  const when = new Date(photo.takenAt).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
   return (
     <Pressable
       onPress={onPress}
