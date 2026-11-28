@@ -107,12 +107,20 @@ export const nodes = pgTable(
     trashedAt: timestamp("trashed_at", { withTimezone: true }),
     // Folders the app makes itself: "camera" | "phone_backup" | "partner" | "documents". Null for the rest.
     systemKind: text("system_kind"),
+    // A Live Photo's video: the still it belongs to (the Photos timeline shows the still only).
+    liveOfId: uuid("live_of_id").references((): AnyPgColumn => nodes.id, { onDelete: "set null" }),
+    // A stack of near-identical photos (RAW+JPEG, burst, look-alikes, or made by hand): the Photos timeline shows its cover.
+    // stackOptOut: someone unstacked it, so the worker doesn't group it again.
+    stackId: uuid("stack_id").references((): AnyPgColumn => stacks.id, { onDelete: "set null" }),
+    stackOptOut: boolean("stack_opt_out").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    index("nodes_live_of_idx").on(t.liveOfId).where(sql`${t.liveOfId} is not null`),
+    index("nodes_stack_idx").on(t.stackId).where(sql`${t.stackId} is not null`),
     index("nodes_owner_parent_idx").on(t.ownerId, t.parentId),
     index("nodes_parent_id_idx").on(t.parentId),
     index("nodes_vault_id_idx").on(t.vaultId),
@@ -212,6 +220,14 @@ export const fileVersions = pgTable(
     ratingSource: text("rating_source"),
     xmpChecked: boolean("xmp_checked").notNull().default(false),
     placeId: integer("place_id"),
+    // Phase P3: the Apple ContentIdentifier ('' = looked, none; null = not looked yet), a burst id, the length of a
+    // short video in ms, and the Motion Photo clip taken out of a still ("motion/<s3Key>.mp4"; '' = looked, none).
+    contentId: text("content_id"),
+    burstId: text("burst_id"),
+    durationMs: integer("duration_ms"),
+    motionKey: text("motion_key"),
+    // The worker has looked for a stack around this photo.
+    stackChecked: boolean("stack_checked").notNull().default(false),
     smart: text("smart").array(),
     // Phase 20: what the AI service has handled for this version: "faces" and
     // "clip:<model>". A version without the mark is in that feature's backlog.
@@ -232,11 +248,27 @@ export const fileVersions = pgTable(
     index("file_versions_via_share_idx")
       .on(t.viaShareId)
       .where(sql`${t.viaShareId} is not null`),
+    // Neighbours in time and burst members, for the stack sweep.
+    index("file_versions_taken_idx").on(t.takenAt),
+    index("file_versions_burst_idx")
+      .on(t.burstId)
+      .where(sql`${t.burstId} is not null`),
     index("file_versions_infected_idx")
       .on(t.scannedAt)
       .where(sql`${t.scanState} = 'infected'`),
   ]
 )
+
+// Photos grouped under one cover in the timeline. Members are nodes.stack_id.
+export const stacks = pgTable("stacks", {
+  id: id(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  coverNodeId: uuid("cover_node_id").references((): AnyPgColumn => nodes.id, { onDelete: "set null" }),
+  kind: text("kind").$type<"raw" | "burst" | "similar" | "manual">().notNull(),
+  createdAt: createdAt(),
+})
 
 // GeoNames cities1000 (places of 1,000+ people), loaded by scripts/geonames.ts. id is the geonameid.
 export const geoPlaces = pgTable(

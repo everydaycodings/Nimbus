@@ -1,5 +1,5 @@
 // One page of the previewer, per kind of file. app/preview.tsx holds the pager and the bars.
-import type { Item, OfficeResponse, PreviewResponse, Version } from "@nimbus/shared/api"
+import type { Item, OfficeResponse, PhotoItem, PreviewResponse, Version } from "@nimbus/shared/api"
 import { formatBytes, typeKeyOf } from "@nimbus/shared/file-rules"
 import { useQuery } from "@tanstack/react-query"
 import { useAudioPlayer, useAudioPlayerStatus, useAudioPlaylistStatus } from "expo-audio"
@@ -7,7 +7,7 @@ import { fetch as streamingFetch } from "expo/fetch"
 import { Image } from "expo-image"
 import { useNetworkState, NetworkStateType } from "expo-network"
 import type { VideoPlayer, VideoView } from "expo-video"
-import { ArrowClockwise, ArrowCounterClockwise, Moon, Pause, Play, SkipBack, SkipForward, X as XIcon } from "phosphor-react-native"
+import { ArrowClockwise, ArrowCounterClockwise, CircleDashed, Moon, Pause, Play, SkipBack, SkipForward, X as XIcon } from "phosphor-react-native"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityIndicator, Linking, Pressable, ScrollView, View, useWindowDimensions, type GestureResponderEvent } from "react-native"
 import { Gesture, GestureDetector } from "react-native-gesture-handler"
@@ -15,6 +15,7 @@ import Animated, { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, 
 import { WebView, type WebViewMessageEvent } from "react-native-webview"
 
 import { FileIcon } from "@/components/file-icon"
+import { LiveClip } from "@/components/live-clip"
 import { Button, IconButton, Text } from "@/components/ui"
 import { errorText } from "@/lib/api"
 import { CastBar, CastRemote, useCastItem } from "@/components/cast-ui"
@@ -25,6 +26,7 @@ import { getSpeed, setSpeed, type Sleep } from "@/lib/playback"
 import { cachedFile, fetchToCache, offlineFile } from "@/lib/file-cache"
 import { registerAnchor } from "@/lib/comment-anchor"
 import { useApi } from "@/lib/files"
+import { isLive } from "@/lib/live"
 import { previewSession, type PlaceStart } from "@/lib/preview-session"
 import { decryptTemp, useVaultFile, vaultNative, vaultTemp } from "@/lib/vault"
 import { useVaultItem } from "@/components/vault-item"
@@ -150,6 +152,11 @@ export function ImagePage({ item, version, active, near, bottom, onTap, onZoom, 
   const [area, setArea] = useState<{ w: number; h: number } | null>(null)
   const [marked, setMarked] = useState(false)
   const still = useReducedMotion()
+  // A Live Photo or Motion Photo plays once when its page opens (not with reduced motion), then rests on the still;
+  // the Live button plays it again.
+  const live = isLive(item as Partial<PhotoItem>) && !version
+  const [replays, setReplays] = useState(0)
+  const auto = !still
   const fade = useSharedValue(1)
   // The box shows for a moment, then fades; the pill clears it sooner.
   useEffect(() => {
@@ -267,9 +274,24 @@ export function ImagePage({ item, version, active, near, bottom, onTap, onZoom, 
           }}
           accessibilityIgnoresInvertColors
         />
+        {live && active && (auto || replays > 0) && (
+          <LiveClip id={item.id} run={replays + (auto ? 1 : 0)} contentFit="contain" style={{ position: "absolute", inset: 0 }} />
+        )}
         {marked && mark && natural && area && <MarkBox box={mark.box} natural={natural} area={area} style={markStyle} />}
       </Animated.View>
     </GestureDetector>
+    {live && active && (
+      <Pressable
+        onPress={() => setReplays((n) => n + 1)}
+        android_ripple={{ color: c.ripple }}
+        accessibilityRole="button"
+        accessibilityLabel="Play the live clip"
+        style={{ position: "absolute", left: 16, bottom: bottom + 24, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: "rgba(0,0,0,0.72)", borderWidth: 1, borderColor: c.input }}
+      >
+        <CircleDashed size={18} color={c.foreground} />
+        <Text variant="label">Live</Text>
+      </Pressable>
+    )}
     {marked && (
       <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, bottom: bottom + 24, alignItems: "center" }}>
         <Pressable

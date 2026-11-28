@@ -134,7 +134,7 @@ export function reservedBytes(
 }
 
 // The bucket keys the orphan sweep may delete: tusd uploads at the root (with
-// their .info and .part), thumbnails, video copies and uploaded avatars, when nothing points
+// their .info and .part), thumbnails, video copies, Motion Photo clips and uploaded avatars, when nothing points
 // at them and they're over a day old. Any other key (a backup sharing the
 // bucket, say) is never touched.
 export function orphans<T extends { key: string; lastModified: number }>(
@@ -152,6 +152,8 @@ export function orphans<T extends { key: string; lastModified: number }>(
     if (copy) return !used.files.has(copy[1])
     const preview = /^previews\/([^/]+)\.1920\.jpg$/.exec(key)
     if (preview) return !used.files.has(preview[1])
+    const motion = /^motion\/([^/]+)\.mp4$/.exec(key)
+    if (motion) return !used.files.has(motion[1])
     const avatar = /^avatars\/([^/]+)\.jpg$/.exec(key)
     if (avatar) return !used.avatars.has(avatar[1])
     return false

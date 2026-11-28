@@ -149,6 +149,8 @@ export async function albumPhotos(link: AlbumLink) {
     tags: [],
     starred: false,
     comments: undefined,
+    stackId: undefined,
+    stackCount: undefined,
     sharedWithPeople: false,
     hasLink: false,
   }))

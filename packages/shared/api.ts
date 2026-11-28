@@ -931,7 +931,16 @@ export type PhotoItem = Item & {
   folderId?: string | null
   /** A partner's photo merged into my timeline (`owner` is their name, `role` viewer). */
   fromPartner?: boolean
+  /** Live Photo: the id of its video (hidden from the timeline). Play it with `GET /items/{id}/live` on this photo's id. */
+  liveVideoId?: string | null
+  /** Motion Photo: it carries a clip, also played with `GET /items/{id}/live`. */
+  motion?: boolean
+  /** In a stack: its id and how many photos it holds. The timeline lists the stack's cover only (`GET /stacks/{id}` for the rest). */
+  stackId?: string | null
+  stackCount?: number
 }
+/** `GET /stacks/{id}`: the photos of a stack, first taken first, and the cover's id. */
+export type StackResponse = { items: PhotoItem[]; cover: string | null }
 /** `GET /photos?limit=&cursor=&partner=`: newest taken first. `total` counts every page. */
 export type PhotosResponse = { items: PhotoItem[]; total: number; nextCursor: string | null }
 

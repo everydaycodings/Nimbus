@@ -57,6 +57,8 @@ import { AddToPersonSheet } from "@/components/add-to-person"
 import { AlbumPickSheet } from "@/components/album-sheets"
 import { Avatar } from "@/components/avatar"
 import { ConfirmDialog, PromptDialog } from "@/components/dialog"
+import { StackTrashDialog } from "@/components/stack-trash"
+import { isLive } from "@/lib/live"
 import { systemIn, systemLabel, systemWarning, type SystemAction } from "@/lib/system-folders"
 import { FILE_TYPES, FileIcon } from "@/components/file-icon"
 import { useOffice } from "@/components/preview-pages"
@@ -114,6 +116,7 @@ type Dialog =
   | { kind: "folder"; parentId: string | null }
   | { kind: "tag"; items: Item[] }
   | { kind: "cap"; ask: CapAsk }
+  | { kind: "stacked"; items: Item[]; go: (all: boolean) => void }
 
 type Props = {
   sheet: FileSheet | null
@@ -197,6 +200,7 @@ export function FileSheets(props: Props) {
         />
       )}
       {dialog?.kind === "cap" && <CapDialog ask={dialog.ask} onClose={close} />}
+      {dialog?.kind === "stacked" && <StackTrashDialog items={dialog.items} onChoose={dialog.go} onClose={close} />}
       {dialog?.kind === "tag" && <TagDialog applyTo={dialog.items.map((i) => i.id)} onClose={close} />}
     </>
   )
@@ -607,13 +611,16 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
             icon={<Trash size={ICON} color={c.destructive} />}
             danger
             onPress={() => {
-              const go = () => {
-                actions.trash(items)
+              // Items from a photo list carry live and stack fields: a Live Photo's video goes with it, and a stack asks.
+              const photos = items.some((i) => isLive(i as PhotoItem) || (i as PhotoItem).stackId)
+              const go = (all?: boolean) => {
+                actions.trash(items, photos ? { photos, all } : undefined)
                 done()
                 onTrashed?.(items)
               }
               const system = systemIn(items)
-              if (system) ask({ kind: "system", system, action: "delete", go })
+              if (system) ask({ kind: "system", system, action: "delete", go: () => go() })
+              else if (items.some((i) => (i as PhotoItem).stackId)) ask({ kind: "stacked", items, go })
               else go()
             }}
           />

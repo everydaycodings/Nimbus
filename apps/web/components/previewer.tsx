@@ -7,6 +7,7 @@ import {
   CaretRightIcon,
   ChatCircleIcon,
   CheckIcon,
+  CircleDashedIcon,
   CircleNotchIcon,
   CopyIcon,
   DownloadSimpleIcon,
@@ -32,6 +33,7 @@ import { Comments } from "@/components/comments"
 import { DocumentPanel } from "@/components/document-panel"
 import { useDocsEnabled } from "@/components/docs-context"
 import { FileSearch } from "@/components/file-search"
+import { LivePlayer, isLive, liveSrc, reducedMotion } from "@/components/live-photo"
 import { startOf, type PlaceStart } from "@/components/text-places"
 import { CastButton } from "@/components/player-controls"
 import { PlaybackDock } from "@/components/playback-dock"
@@ -55,6 +57,7 @@ import {
 import type { Item } from "@/lib/files"
 import { SHIKI_THEME, langOf, readRange } from "@/lib/thumbs"
 import { cn } from "@/lib/utils"
+import type { PhotoItem } from "@nimbus/shared/api"
 
 // A file decrypted in the browser (vault files): its bytes and an object URL
 // for them. Null while it's still decrypting.
@@ -99,6 +102,7 @@ export function Previewer({
   editable = false,
   editOnOpen = false,
   start,
+  strip,
 }: {
   shown: Shown | null
   open: boolean
@@ -129,6 +133,8 @@ export function Previewer({
   editOnOpen?: boolean
   // Where a search match is: a PDF opens at its page, a video just before its time, an image shows its box.
   start?: PlaceStart
+  // Under the file: the stack's photos (Photos).
+  strip?: React.ReactNode
 }) {
   const item = shown?.item
   const { saveEdit } = useUploads()
@@ -469,6 +475,7 @@ export function Previewer({
                 </aside>
               )}
               </div>
+              {strip}
               <PlaybackDock within />
             </>
           )}
@@ -597,7 +604,7 @@ export function View({
   }
   switch (kind) {
     case "image":
-      return <ImageView {...props} at={at} />
+      return <ImageView {...props} at={at} link={link} />
     case "video":
       return (
         <VideoPlayer
@@ -777,8 +784,17 @@ function Failed({
 
 // Fit to the screen, or zoom with the wheel, buttons or a double-click, and
 // drag to pan.
-function ImageView({ url, item, href, at }: ViewProps & { at?: PlaceStart }) {
+function ImageView({ url, item, href, at, link }: ViewProps & { at?: PlaceStart; link?: string }) {
   const img = useRef<HTMLImageElement>(null)
+  // A Live Photo or Motion Photo plays once on open, then rests on the still; the Live button plays it again.
+  // A public page doesn't list which photos are live, so it asks for the clip of each still.
+  const [probed, setProbed] = useState(false)
+  useEffect(() => {
+    if (link && /\.(heic|heif|jpe?g)$/i.test(item.name)) void liveSrc(item.id, link).then((u) => setProbed(Boolean(u)))
+  }, [link, item.id, item.name])
+  const hasLive = isLive(item as Partial<PhotoItem>) || probed
+  const [run, setRun] = useState(() => (reducedMotion() ? 0 : 1))
+  const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [broken, setBroken] = useState(false)
@@ -884,6 +900,16 @@ function ImageView({ url, item, href, at }: ViewProps & { at?: PlaceStart }) {
               "transition-transform duration-100 ease-out motion-reduce:transition-none"
           )}
         />
+        {hasLive && run > 0 && (
+          <LivePlayer
+            id={item.id}
+            link={link}
+            run={run}
+            onState={setPlaying}
+            style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+            className="absolute inset-0 m-auto max-h-full max-w-full object-contain"
+          />
+        )}
         {box && rect && (
           // Same frame and transform as the picture, so the box follows any zoom or pan.
           <div
@@ -913,6 +939,19 @@ function ImageView({ url, item, href, at }: ViewProps & { at?: PlaceStart }) {
           </div>
         )}
       </div>
+      {hasLive && (
+        <Button
+          variant="outline"
+          size="xs"
+          aria-pressed={playing}
+          title="Play the live clip"
+          className="absolute top-2 left-2 gap-1 rounded-full bg-background/80 backdrop-blur-sm"
+          onClick={() => setRun((r) => r + 1)}
+        >
+          <CircleDashedIcon weight={playing ? "fill" : "regular"} />
+          Live
+        </Button>
+      )}
       {box && (
         <Button
           variant="outline"

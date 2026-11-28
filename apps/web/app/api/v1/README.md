@@ -137,6 +137,11 @@ nothing to return answers `200 {}`.
 | DELETE | `/comments/{id}` | mine; owner and editors: anyone's. A first comment with replies stays as a stub (`body: null`) | `{}` |
 | PUT | `/comments/{id}/reactions` | `{emoji, on}`, emoji from `REACTIONS` (`@nimbus/shared/comments`) | `{}` |
 | **Photos extras** | | | |
+| GET | `/items/{id}/live` | | `{url}`: a short-lived URL of a Live Photo's video or a Motion Photo's clip (404 when it has none); photos carry `liveVideoId` / `motion` |
+| POST | `/stacks` | `{nodeIds}` (2 or more of my photos) | `{id}`: a stack by hand |
+| GET | `/stacks/{id}` | | `StackResponse` (members first taken first, and the cover) |
+| PATCH | `/stacks/{id}` | `{coverNodeId}` | `{}` |
+| DELETE | `/stacks/{id}` | | `{}` (unstacks; the worker doesn't group those photos again) |
 | GET | `/photos/memories` | `?date=YYYY-MM-DD` (the phone's today) | `MemoriesResponse` (this month and day in past years, `years` newest first, hidden ones left out) |
 | GET | `/photos/hides` | | `MemoryHidesResponse` |
 | POST | `/photos/hides` | `NewMemoryHide`: `kind` photo/day/folder, `nodeId` or `day` ("MM-DD") | `{id}` |

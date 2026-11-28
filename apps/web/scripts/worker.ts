@@ -36,6 +36,7 @@ import { parseQueues, takes } from "../lib/worker-queues.ts"
 import { convert, convertBoot } from "./convert.ts"
 import { hwTest } from "./hwaccel.ts"
 import { derive, deriveMisses, exifMisses, geocodeMisses, hashMisses, xmpMisses } from "./derive.ts"
+import { liveMisses, pairMisses, stackMisses } from "./live.ts"
 import { geonamesRefresh } from "./geonames.ts"
 import { fetchLang } from "../lib/extract.ts"
 import { docsStatus, docsSweep } from "./documents.ts"
@@ -341,6 +342,7 @@ scans.on("failed", (job, e) =>
 // returns at once: waiting would fill the job slots and stall the AI lane and other jobs.
 let sweeping: Promise<unknown> | undefined
 // The first run of a fresh install downloads the place names, once per worker start.
+let paired = false
 let geoChecked = false
 // The AI sweep has its own lane, so a long video being read for text doesn't hold it up.
 let mlSweeping: Promise<unknown> | undefined
@@ -370,6 +372,11 @@ async function index() {
       await xmpMisses().catch((e: Error) => console.error(`xmp sweep: ${e.message}`))
       await geocodeMisses().catch((e: Error) => console.error(`geocode sweep: ${e.message}`))
       await hashMisses()
+      // Pairing runs when something new was read, and once at start.
+      if ((await liveMisses().catch((e: Error) => (console.error(`live sweep: ${e.message}`), 0))) || !paired)
+        await pairMisses().catch((e: Error) => console.error(`pair sweep: ${e.message}`))
+      paired = true
+      await stackMisses().catch((e: Error) => console.error(`stack sweep: ${e.message}`))
       await docsSweep().catch((e: Error) => console.error(`documents sweep: ${e.message}`))
       await transcodeMisses()
       if (takes(queues, SCAN_QUEUE)) await scanMisses().catch((e: Error) => console.error(`scan sweep: ${e.message}`))

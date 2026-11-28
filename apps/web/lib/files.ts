@@ -312,14 +312,31 @@ export async function listRecent(viewer: string) {
 
 // A photo or video of the viewer's plus, for the merged timeline, a partner's (see
 // lib/services/partners). Others' photos carry `owner` (their name) and `role: "viewer"`.
-export type PhotoRow = Item & { takenAt: string; fromPartner?: boolean; folderId: string | null }
+export type PhotoRow = Item & {
+  takenAt: string
+  fromPartner?: boolean
+  folderId: string | null
+  // A Live Photo's video (a node id), a Motion Photo's clip, and the stack it covers or belongs to with its size.
+  liveVideoId?: string | null
+  motion?: boolean
+  stackId?: string | null
+  stackCount?: number
+}
 
 export const photoWhen = sql`date_trunc('milliseconds', coalesce(${fileVersions.takenAt}, ${fileVersions.createdAt}))`
 const isMedia = sql`(${nodes.name} ~* ${MEDIA_NAME_RE} or (${nodes.mime} ~ ${MEDIA_MIME_RE} and ${nodes.name} !~* ${NOT_MEDIA_NAME_RE}))`
 
+// What the timeline leaves out: a Live Photo's video (while its still is around) and a stack's other members
+// (while its cover is). They stay in Files, and in albums that hold them.
+const notHidden = sql`("nodes".live_of_id is null or not exists (
+    select 1 from nodes s where s.id = "nodes".live_of_id and s.trashed_at is null))
+  and ("nodes".stack_id is null or not exists (
+    select 1 from stacks k join nodes c on c.id = k.cover_node_id
+    where k.id = "nodes".stack_id and c.id <> "nodes".id and c.trashed_at is null))`
+
 // The viewer's own live media, and `extra` to narrow it (smart group, a day, ...).
 export const ownMedia = (viewer: string) =>
-  and(live(viewer), eq(nodes.kind, "file"), notJunk, isMedia)
+  and(live(viewer), eq(nodes.kind, "file"), notJunk, isMedia, notHidden)
 
 // Media of partners who share with the viewer and haven't been hidden, from their `since` on.
 const partnerMedia = (viewer: string) =>
@@ -329,6 +346,7 @@ const partnerMedia = (viewer: string) =>
     eq(nodes.kind, "file"),
     notJunk,
     isMedia,
+    notHidden,
     sql`exists (select 1 from partners p where p.owner_id = "nodes".owner_id
       and p.partner_id = ${viewer} and p.status = 'active' and not p.hidden
       and (p.since is null or ${photoWhen} >= p.since))`
@@ -354,6 +372,11 @@ export async function photoItems(
       takenAt: sql<string>`to_char(${photoWhen} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
       ownerId: nodes.ownerId,
       folderId: nodes.parentId,
+      liveVideoId: sql<string | null>`(select l.id from nodes l where l.live_of_id = "nodes".id and l.trashed_at is null limit 1)`,
+      motion: sql<boolean>`coalesce(${fileVersions.motionKey}, '') <> ''`,
+      stackId: nodes.stackId,
+      stackCount: sql<number>`case when "nodes".stack_id is null then 0 else (
+        select count(*)::int from nodes m where m.stack_id = "nodes".stack_id and m.trashed_at is null) end`,
       ownerName: sql<string>`(select coalesce(nullif(name, ''), email) from "user" where id = "nodes".owner_id)`,
     })
     .from(nodes)
@@ -374,8 +397,15 @@ export async function photoItems(
     .from(nodes)
     .innerJoin(fileVersions, eq(fileVersions.id, nodes.currentVersionId))
     .where(cond)
-  const page = rows.slice(0, limit).map(({ ownerId, ownerName, ...r }): PhotoRow => {
-    const item = { ...toItem(r), takenAt: r.takenAt, folderId: r.folderId }
+  const page = rows.slice(0, limit).map(({ ownerId, ownerName, liveVideoId, motion, stackId, stackCount, ...r }): PhotoRow => {
+    const item = {
+      ...toItem(r),
+      takenAt: r.takenAt,
+      folderId: r.folderId,
+      ...(liveVideoId ? { liveVideoId } : {}),
+      ...(motion ? { motion } : {}),
+      ...(stackId ? { stackId, stackCount } : {}),
+    }
     return ownerId === viewer
       ? item
       : {

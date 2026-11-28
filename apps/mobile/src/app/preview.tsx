@@ -1,4 +1,4 @@
-import type { Item, TextPlace, Version } from "@nimbus/shared/api"
+import type { Item, PhotoItem, TextPlace, Version } from "@nimbus/shared/api"
 import { router, useFocusEffect } from "expo-router"
 import { StatusBar } from "expo-status-bar"
 import { isPictureInPictureSupported, type VideoPlayer, type VideoView } from "expo-video"
@@ -14,6 +14,7 @@ import { CastBtn } from "@/components/cast-ui"
 import { FindBar } from "@/components/find-bar"
 import { FileSheets } from "@/components/file-sheets"
 import { AudioPage, CollaboraView, ImagePage, NoPreview, WebPage, type Mark, type PageProps } from "@/components/preview-pages"
+import { STRIP_H, StackStrip } from "@/components/stack-strip"
 import { resetScreen, VideoPage } from "@/components/video-page"
 import { useSnack } from "@/components/snackbar"
 import { IconButton, Text } from "@/components/ui"
@@ -119,6 +120,10 @@ function Previewer({ session }: { session: NonNullable<ReturnType<typeof preview
   const plan = shown ? planOf(item.name, version ? version.mime : item.mime, version?.size ?? item.size) : null
   const immersive = plan?.show === "image" || plan?.show === "video"
   const top = inset.top + BAR
+  // A photo in a stack shows the stack's photos along the bottom; picking one shows it in this slot.
+  const stackId = !version && !session.vault && plan?.show === "image" ? ((shown as PhotoItem).stackId ?? null) : null
+  const stripH = stackId ? STRIP_H : 0
+  const showMember = (member: PhotoItem) => setItems((have) => have.map((h, i) => (i === index ? member : h)))
   // Words were read out of images, videos and PDFs; a vault's files are never read.
   const canFind = !vaultId && !version && (plan?.show === "image" || plan?.show === "video" || (plan?.show === "web" && plan.viewer === "pdf"))
 
@@ -300,7 +305,7 @@ function Previewer({ session }: { session: NonNullable<ReturnType<typeof preview
           active={i === index}
           near={Math.abs(i - index) <= 1}
           top={top}
-          bottom={inset.bottom}
+          bottom={inset.bottom + (i === index ? stripH : 0)}
           onTap={onTap}
           onScrollDown={onScrollDown}
           onZoom={setZoomed}
@@ -315,7 +320,7 @@ function Previewer({ session }: { session: NonNullable<ReturnType<typeof preview
         />
       </View>
     ),
-    [width, height, index, version, top, inset.bottom, edge, onTap, onScrollDown, onPlayer, onAudioTrack, videoNav?.prev, videoNav?.next, session.index, session.start, mark]
+    [width, height, index, version, top, inset.bottom, stripH, edge, onTap, onScrollDown, onPlayer, onAudioTrack, videoNav?.prev, videoNav?.next, session.index, session.start, mark]
   )
 
   if (!shown) return <View style={{ flex: 1, backgroundColor: c.background }} />
@@ -417,6 +422,7 @@ function Previewer({ session }: { session: NonNullable<ReturnType<typeof preview
         </View>
       )}
 
+      {stackId && <StackStrip stackId={stackId} shownId={shown.id} bottom={inset.bottom} onShow={showMember} />}
       {vaultItem?.dialog}
       {!vaultId && <FileSheets
         sheet={sheet}
