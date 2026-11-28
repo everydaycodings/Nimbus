@@ -512,6 +512,13 @@
       "when": 1797900000000,
       "tag": "0072_photo_meta",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798000000000,
+      "tag": "0073_live_stacks",
+      "breakpoints": true
     }
   ]
 }
