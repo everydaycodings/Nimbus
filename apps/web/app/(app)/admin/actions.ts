@@ -25,7 +25,7 @@ import {
   type SignupMode,
   type ToastPosition,
 } from "@/lib/db/schema"
-import { addLibrary, deleteLibrary, listLibraries, removeOffline, scanNow, type LibraryRow } from "@/lib/libraries"
+import { addLibrary, deleteLibrary, libraryProgress, listLibraries, removeOffline, scanNow, type LibraryRow } from "@/lib/libraries"
 import { passkeyHost } from "@/lib/passkey-rules"
 import { POLICY_MAX, POLICY_MIN } from "@/lib/password-policy"
 import { runGc } from "@/lib/registry/gc"
@@ -999,6 +999,12 @@ export async function findMembers(q: string) {
 export async function libraryStatus(): Promise<LibraryRow[]> {
   await requireAdmin()
   return listLibraries()
+}
+
+// The light poll: progress only. The page fetches libraryStatus when a scan ends.
+export async function libraryProgressStatus() {
+  await requireAdmin()
+  return libraryProgress()
 }
 
 export async function createLibrary(form: FormData): Promise<{ error?: string }> {

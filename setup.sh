@@ -280,10 +280,12 @@ echo "Show folders from this server's disk (a photo archive, a NAS mount) in a m
 echo "read-only: Nimbus never changes them and doesn't count them against anyone's storage. Each folder is"
 echo "mounted read-only into the app and the worker at /libraries/<name>; you add it in Admin → Storage → Libraries."
 LIB_HOSTS=()
+# Each kept folder keeps its /libraries/<name>: a library row points at that name, so it must never move.
+declare -A LIB_NAME=()
 if grep -qs "^$HW_MARK" docker-compose.override.yml; then
-  while IFS= read -r line; do
-    [ -n "$line" ] && LIB_HOSTS+=("$line")
-  done < <(sed -n 's|^ *- "\(.*\):/libraries/[^:]*:ro"$|\1|p' docker-compose.override.yml | sort -u)
+  while IFS=$'\t' read -r host name; do
+    [ -n "$host" ] && [ -z "${LIB_NAME[$host]:-}" ] && LIB_HOSTS+=("$host") && LIB_NAME[$host]="$name"
+  done < <(sed -n 's|^ *- "\(.*\):/libraries/\([^:]*\):ro"$|\1\t\2|p' docker-compose.override.yml | sort -u)
   if [ ${#LIB_HOSTS[@]} -gt 0 ]; then
     printf '  %s\n' "${LIB_HOSTS[@]}"
     confirm "Keep these library folders?" y || LIB_HOSTS=()
@@ -296,6 +298,8 @@ while confirm "Add a library folder?" n; do
     warn "$LIB_PATH isn't a folder here."
   elif [[ "$LIB_PATH" == *:* || "$LIB_PATH" == *\"* ]]; then
     warn "Paths with : or \" in them can't be mounted. Link the folder to a plainer path."
+  elif [[ " ${LIB_HOSTS[*]} " == *" $LIB_PATH "* ]]; then
+    warn "$LIB_PATH is already a library folder."
   else
     LIB_HOSTS+=("$LIB_PATH")
   fi
@@ -319,7 +323,12 @@ elif [ "$HW_DRI$HW_NV" = nn ] && [ ${#LIB_HOSTS[@]} -eq 0 ]; then
 else
   LIB_MOUNTS=()
   declare -A LIB_USED=()
+  for host in "${LIB_HOSTS[@]}"; do [ -n "${LIB_NAME[$host]:-}" ] && LIB_USED[${LIB_NAME[$host]}]=1; done
   for host in "${LIB_HOSTS[@]}"; do
+    if [ -n "${LIB_NAME[$host]:-}" ]; then
+      LIB_MOUNTS+=("      - \"$host:/libraries/${LIB_NAME[$host]}:ro\"")
+      continue
+    fi
     base=$(basename "$host" | tr -c 'A-Za-z0-9._\n-' '_')
     name="$base"
     n=2

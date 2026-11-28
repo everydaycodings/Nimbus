@@ -130,6 +130,10 @@ export const nodes = pgTable(
     index("nodes_library_id_idx")
       .on(t.libraryId)
       .where(sql`${t.libraryId} is not null`),
+    // The library scanner looks its files up by lib: key.
+    index("nodes_library_s3_key_idx")
+      .on(t.libraryId, t.s3Key)
+      .where(sql`${t.libraryId} is not null`),
     index("nodes_offline_at_idx")
       .on(t.offlineAt)
       .where(sql`${t.offlineAt} is not null`),

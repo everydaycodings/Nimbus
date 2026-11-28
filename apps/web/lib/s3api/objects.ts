@@ -6,7 +6,8 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
 import { nodes } from "@/lib/db/schema"
 import { mimeOf } from "@/lib/file-rules"
-import { getRange } from "@/lib/s3"
+import { deleteKeys, getRange, keyForCopy } from "@/lib/s3"
+import { isLibKey } from "@/lib/library-rules"
 import { mimeFor, saveVersion, storeFile, type ObjectMeta, type StoreError, type When } from "@/lib/store-file"
 import { trashAs } from "@/lib/tree-ops"
 import { spaceLeft } from "@/lib/quota"
@@ -312,10 +313,16 @@ export async function copy(c: C, b: Bucket) {
     throw new S3Error("InvalidRequest", "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata.", 400)
   }
   // Copies share the original's S3 object, so no bytes move; they still count
-  // once against a different owner's quota.
-  if (b.ownerId !== sb.ownerId) {
+  // once against a different owner's quota. A library file's copy is an object of its own, and counts.
+  const lib = isLibKey(v.s3Key)
+  if (b.ownerId !== sb.ownerId || lib) {
     const left = await spaceLeft(b.ownerId)
     if (left !== null && v.size > left) throw new S3Error("QuotaExceeded", "The storage quota is full.", 403)
+  }
+  const key = await keyForCopy(v.s3Key)
+  if (!key) {
+    if (!existing) await pruneEmpty(b, parentId)
+    throw new S3Error("NoSuchKey", "The specified key does not exist.", 404)
   }
   const ct = header(c, "content-type")
   const meta = replace ? objectMeta(c) : ((v.meta as ObjectMeta | null) ?? undefined)
@@ -324,7 +331,7 @@ export async function copy(c: C, b: Bucket) {
     at: { ownerId: b.ownerId, parentId },
     name,
     existing,
-    key: v.s3Key,
+    key,
     size: v.size,
     mime: replace ? mimeFrom(ct, name) : (v.mime ?? mimeFor(name)),
     etag: v.etag,
@@ -332,6 +339,7 @@ export async function copy(c: C, b: Bucket) {
     quiet: b.quiet,
   })
   if ("error" in r) {
+    if (lib) await deleteKeys([key])
     if (!existing) await pruneEmpty(b, parentId)
     throw storeError(r.error)
   }

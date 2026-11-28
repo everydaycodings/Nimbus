@@ -34,6 +34,10 @@ export const isUnder = (root: string, full: string) => full === root || full.sta
 const SKIP = /^(\.|@eaDir$|@Recycle$|#recycle$|\$RECYCLE\.BIN$|System Volume Information$|lost\+found$|Thumbs\.db$|desktop\.ini$)/i
 export const skipName = (name: string) => SKIP.test(name)
 
+// The hash from a line of `sha256sum` output. GNU sha256sum starts the line with a backslash when the file's name
+// holds a backslash or a newline.
+export const sha256sumHash = (out: string) => out.replace(/^\\/, "").slice(0, 64)
+
 export const BATCH = 500
 export const chunk = <T>(list: T[], n = BATCH): T[][] => {
   const out: T[][] = []

@@ -11,6 +11,7 @@ import {
 import { Upload } from "@aws-sdk/lib-storage"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import { execFile } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { readFile, realpath, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
@@ -19,7 +20,7 @@ import { promisify } from "node:util"
 import { lookup } from "mime-types"
 import postgres from "postgres"
 
-import { byteRange, isLibKey, isUnder, parseLibKey, safeRel } from "./library-rules.ts"
+import { byteRange, isLibKey, isUnder, parseLibKey, safeRel, sha256sumHash } from "./library-rules.ts"
 import { nice } from "./nice.ts"
 import { QUALITIES, motionKey, previewKey, renditionKey } from "./playback-rules.ts"
 import { enqueue } from "./redis.ts"
@@ -84,7 +85,7 @@ const libBody = (path: string, start?: number, end?: number) =>
 export async function sha256Lib(key: string) {
   const [cmd, args] = nice("sha256sum", [await localPath(key)])
   const { stdout } = await promisify(execFile)(cmd, args, { maxBuffer: 1024 * 1024 })
-  return stdout.slice(0, 64)
+  return sha256sumHash(stdout)
 }
 
 // What ffmpeg (or exiftool) opens: the file's path for a library file, else a presigned URL.
@@ -212,6 +213,20 @@ export async function copyObject(from: string, to: string) {
   )
 }
 
+// The key a copy of `key` stores. Copies share an S3 object (deletes are reference-counted), but a library file is
+// the disk file itself, so its copy gets its own object; null when the file is gone from the disk (offline).
+export async function keyForCopy(key: string) {
+  if (!isLibKey(key)) return key
+  const to = randomBytes(16).toString("hex")
+  try {
+    await copyObject(key, to)
+    return to
+  } catch (e) {
+    if ((e as Error).name === "NoSuchKey") return null
+    throw e
+  }
+}
+
 export async function putObject(key: string, body: Uint8Array, type: string) {
   if (isLibKey(key)) throw readOnly(key)
   await s3.send(
@@ -230,19 +245,16 @@ export async function getText(key: string) {
   return r.Body!.transformToString()
 }
 
+// What Nimbus makes from an object: its thumbnail, preview, motion clip and video copies.
+export const derivedKeys = (k: string) => [thumbKey(k), previewKey(k), motionKey(k), ...QUALITIES.map((q) => renditionKey(k, q))]
+
 // Deletes the objects, the `.info` files tusd keeps beside them and their
 // thumbnails and video copies, in the worker (/api/jobs), retried until S3 takes it. The rows are
 // already gone, so with Redis away it's tried once from here.
 // Anything that slips through is caught by the weekly orphan sweep (lib/orphan-sweep.ts).
 export async function deleteKeys(keys: string[]) {
   // A library file's own key is never deleted (it is the disk file); only what Nimbus made from it.
-  const all = [...new Set(keys)].flatMap((k) => [
-    ...(isLibKey(k) ? [] : [k, `${k}.info`]),
-    thumbKey(k),
-    previewKey(k),
-    motionKey(k),
-    ...QUALITIES.map((q) => renditionKey(k, q)),
-  ])
+  const all = [...new Set(keys)].flatMap((k) => [...(isLibKey(k) ? [] : [k, `${k}.info`]), ...derivedKeys(k)])
   for (let i = 0; i < all.length; i += 1000) {
     const batch = all.slice(i, i + 1000)
     await enqueue("delete-keys", { keys: batch }).catch(() =>

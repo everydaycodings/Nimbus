@@ -203,14 +203,16 @@ export async function enqueueScan(id: string, transferFile = false) {
   )
 }
 
-// A step of a library scan (scripts/library.ts). `jobId` makes a repeat of the same walk a no-op while one waits.
-export async function enqueueLibrary(name: "walk" | "batch" | "finish", data: object, jobId?: string) {
+// A step of a library scan (scripts/library.ts). `jobId` makes a repeat of the same walk a no-op while one waits;
+// such a job is removed when it fails too, or its id would block every later scan. `delay` holds the job back.
+export async function enqueueLibrary(name: "walk" | "batch" | "finish", data: object, jobId?: string, delay?: number) {
   await libraryQueue.add(name, data, {
     ...(jobId && { jobId }),
+    ...(delay && { delay }),
     attempts: 3,
     backoff: { type: "exponential", delay: 30_000 },
     removeOnComplete: true,
-    removeOnFail: 50,
+    removeOnFail: jobId ? true : 50,
   })
 }
 
