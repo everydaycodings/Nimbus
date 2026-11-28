@@ -45,7 +45,7 @@ type fail struct {
 	code int
 }
 
-func (f fail) Error() string { return f.msg }
+func (f fail) Error() string                  { return f.msg }
 func failf(code int, f string, a ...any) fail { return fail{fmt.Sprintf(f, a...), code} }
 
 const help = `nimbus <command>
@@ -77,8 +77,27 @@ Files (sign in with nimbus login; every command works in the Node, Go and bash c
                          --photos puts them in Camera/YYYY/MM, --takeout reads Google Takeout .json sidecars
   download <remote> [local]    resumable; a folder comes down whole
   ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
-  sync <local dir> <remote dir> [--dry-run]   one-way mirror; remote extras go to the trash, never deleted for good
-                                              (the whole of My files, "/", only with --force)
+  upload - --name NAME [--to DIR] [--on-conflict rename|version]   save stdin as a file
+  cat <remote> [--version REF]   the file's bytes to stdout
+  find [QUERY] [--type T] [--modified today|week|month|year] [--in name,text,speech,picture,comments]
+       [--tag NAME] [--snippet] [--json]
+  trash [list] [-b] [--json]   trash restore <id|path>... | --all | --since 7d   trash rm <id|path>... [--yes]   trash empty [--yes]
+  versions <remote> [--json]   versions restore|keep|note|rm|prune <remote> [REF] ...   (REF is 3, v3 or an id)
+  download <remote> [local] --version REF   an older version of a file
+  du [remote] [-b] [--json]   quota [-b] [--json]   sizes are human (1.5 MB); -b/--bytes prints bytes
+  link <remote> [--name L] [--password[=PW]] [--expires 7d] [--no-download] [--request]   public link
+  link list <remote>   link revoke <id|url>   link log <id> [--limit N]
+  transfer <paths...> [--remote] [--to EMAIL[,EMAIL]] [--link] [--days N] [--password[=PW]] [--downloads N]
+           [--title T] [--message M]   send files; transfer list | transfer revoke ID | transfer log ID
+  sync <local dir> <remote dir> [--two-way] [--dry-run] [--force] [--exclude P] [--device NAME] [--watch]
+                         one-way mirror (remote extras go to the trash, never deleted for good) or --two-way
+                         (changes both ways, conflicts kept side by side, deletes go to the trash / sync trash);
+                         the whole of My files, "/", only with --force; skips .nimbusignore and built-ins
+  sync add <local dir> <remote dir> [--two-way] [--name N] [--exclude P] [--device D]   save a pair
+  sync [NAME] [--watch]   run a saved pair (or all of them); sync list | remove NAME | status
+  sync service install|uninstall|status   keep "nimbus sync --watch" running (systemd, launchd, Task Scheduler)
+  registry build <dir> -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile] [--platform P] [--build-arg K=V]
+                         build an image on the server; needs a registry push token (--token or NIMBUS_REGISTRY_TOKEN)
 Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
 
 var boolFlags = map[string]bool{"plain": true, "once": true, "help": true, "yes": true}
@@ -98,15 +117,16 @@ func parse(argv []string) (flags map[string]string, pos, rest []string) {
 		name, val, hasEq := strings.Cut(a[2:], "=")
 		switch {
 		case hasEq:
-			flags[name] = val
 		case boolFlags[name]:
-			flags[name] = "true"
+			val = "true"
 		case i+1 < len(argv):
 			i++
-			flags[name] = argv[i]
-		default:
-			flags[name] = ""
+			val = argv[i]
 		}
+		if name == "exclude" && flags[name] != "" { // --exclude repeats
+			val = flags[name] + "," + val
+		}
+		flags[name] = val
 	}
 	return
 }
@@ -361,7 +381,7 @@ func login(flags map[string]string) error {
 			return failf(1, "Sign-in was denied.")
 		case 200:
 			var j struct {
-				Token string
+				Token  string
 				User   struct{ Email string }
 				Scopes []string
 			}
@@ -831,8 +851,22 @@ func dynamicCmd(flags map[string]string, pos []string) error {
 
 func main() {
 	var argv []string
-	for _, a := range os.Args[1:] { // -j N (or -jN) is --jobs N
-		if a == "-j" {
+	if len(os.Args) > 2 && os.Args[1] == "registry" && os.Args[2] == "build" {
+		if err := registryBuild(os.Args[3:]); err != nil {
+			exit(err)
+		}
+		return
+	}
+	stop := false
+	for _, a := range os.Args[1:] { // -j N (or -jN) is --jobs N, -b is --bytes
+		if a == "--" {
+			stop = true
+		}
+		if stop {
+			argv = append(argv, a)
+		} else if a == "-b" {
+			argv = append(argv, "--bytes")
+		} else if a == "-j" {
 			argv = append(argv, "--jobs")
 		} else if _, err := strconv.Atoi(strings.TrimPrefix(a, "-j")); strings.HasPrefix(a, "-j") && err == nil {
 			argv = append(argv, "--jobs", a[2:])
@@ -897,6 +931,24 @@ func main() {
 		err = mvCmd(flags, pos)
 	case "sync":
 		err = syncCmd(flags, pos)
+	case "find":
+		err = findCmd(flags, pos)
+	case "trash":
+		err = trashCmd(flags, pos)
+	case "versions":
+		err = versionsCmd(flags, pos)
+	case "du":
+		err = duCmd(flags, pos)
+	case "quota":
+		err = quotaCmd(flags)
+	case "cat":
+		err = catCmd(flags, pos)
+	case "link":
+		err = linkCmd(flags, pos)
+	case "transfer":
+		err = transferCmd(flags, pos)
+	case "registry":
+		err = failf(2, "Usage: nimbus registry build DIR -t NAMESPACE/REPO[:TAG]\n%s", help)
 	case "run":
 		var code int
 		code, err = runCmd(flags, rest)
@@ -907,11 +959,19 @@ func main() {
 		err = failf(2, "Unknown command %q\n%s", pos[0], help)
 	}
 	if err != nil {
-		code := 1
-		if f, ok := err.(fail); ok {
-			code = f.code
-		}
-		fmt.Fprintf(os.Stderr, "nimbus: %v\n", err)
-		os.Exit(code)
+		exit(err)
 	}
+}
+
+// exit prints the error (nothing when its message is empty: it was printed already) and exits with its code.
+func exit(err error) {
+	code := 1
+	if f, ok := err.(fail); ok {
+		code = f.code
+		if f.msg == "" {
+			os.Exit(code)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "nimbus: %v\n", err)
+	os.Exit(code)
 }

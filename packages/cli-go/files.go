@@ -39,6 +39,7 @@ type job struct {
 	local, remote, sha, album, token string
 	size                             int64
 	meta                             *meta
+	noResume                         bool // transfers: the token is new every time, so no tus URL is kept
 }
 type rnode struct {
 	ID   *string `json:"id"`
@@ -262,7 +263,9 @@ type listing struct {
 // The files to send for `upload`: each argument is a file (kept by name) or a folder (kept with its tree).
 // Symlinks inside a folder are skipped (a "skipped symlink" line), never followed, so a link loop can't recurse.
 // `strict` (sync): anything that can't be read stops it, so a file it couldn't see isn't trashed on the server.
-func collectJobs(args []string, to string, photos, takeout, albums, strict bool) ([]*job, error) {
+//
+// `skip` (sync's ignore rules) is asked about each entry with its path starting at the folder's own name.
+func collectJobs(args []string, to string, photos, takeout, albums, strict bool, skip func(rel string, isDir bool) bool) ([]*job, error) {
 	var jobs []*job
 	lists := map[string]*listing{}
 	unreadable := ""
@@ -346,6 +349,9 @@ func collectJobs(args []string, to string, photos, takeout, albums, strict bool)
 				if strict {
 					return failf(1, "Can't read %s. Nothing was changed.", p)
 				}
+				continue
+			}
+			if skip != nil && skip(rel+"/"+n, st.IsDir()) {
 				continue
 			}
 			if st.Mode()&os.ModeSymlink != 0 {
@@ -652,8 +658,19 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 func sendOne(c ctx, tus string, j *job, conflict string, onBytes func(int64)) error {
 	sum := sha256.Sum256([]byte(c.server + "\n" + j.remote + "\n" + j.sha))
 	state := filepath.Join(configDir(), "uploads", hex.EncodeToString(sum[:]))
-	b, _ := os.ReadFile(state)
-	upURL := strings.TrimSpace(string(b))
+	if j.noResume {
+		state = ""
+	}
+	upURL := ""
+	if state != "" {
+		b, _ := os.ReadFile(state)
+		upURL = strings.TrimSpace(string(b))
+	}
+	dropState := func() {
+		if state != "" {
+			os.Remove(state)
+		}
+	}
 	f, err := os.Open(j.local)
 	if err != nil {
 		return err
@@ -674,7 +691,7 @@ func sendOne(c ctx, tus string, j *job, conflict string, onBytes func(int64)) er
 				offset, _ = strconv.ParseInt(res.Header.Get("Upload-Offset"), 10, 64)
 			case res.StatusCode == 404 || res.StatusCode == 410:
 				upURL = ""
-				os.Remove(state)
+				dropState()
 			default:
 				return fmt.Errorf("%d", res.StatusCode)
 			}
@@ -682,6 +699,9 @@ func sendOne(c ctx, tus string, j *job, conflict string, onBytes func(int64)) er
 		if upURL == "" {
 			var md []string
 			for _, kv := range [][2]string{{"filename", filepath.Base(j.remote)}, {"token", j.token}, {"path", j.remote}, {"onConflict", conflict}} {
+				if kv[1] == "" && kv[0] == "onConflict" {
+					continue
+				}
 				md = append(md, kv[0]+" "+base64.StdEncoding.EncodeToString([]byte(kv[1])))
 			}
 			req, _ := http.NewRequest("POST", tus, nil)
@@ -702,8 +722,10 @@ func sendOne(c ctx, tus string, j *job, conflict string, onBytes func(int64)) er
 				return err
 			}
 			upURL, offset = loc.String(), 0
-			_ = os.MkdirAll(filepath.Dir(state), 0o700)
-			_ = os.WriteFile(state, []byte(upURL+"\n"), 0o600)
+			if state != "" {
+				_ = os.MkdirAll(filepath.Dir(state), 0o700)
+				_ = os.WriteFile(state, []byte(upURL+"\n"), 0o600)
+			}
 		}
 		for offset < j.size {
 			end := offset + tusPart
@@ -751,7 +773,7 @@ func sendOne(c ctx, tus string, j *job, conflict string, onBytes func(int64)) er
 	if _, err := fcall(c, "POST", "/uploads/finish", body, nil); err != nil {
 		return err
 	}
-	os.Remove(state)
+	dropState()
 	return nil
 }
 
@@ -765,7 +787,21 @@ func jobsOf(flags map[string]string) int {
 func uploadCmd(flags map[string]string, pos []string) error {
 	paths := pos[1:]
 	if len(paths) == 0 {
-		return failf(2, "Usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]")
+		return failf(2, "Usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]   (or: - --name NAME)")
+	}
+	stdin := len(paths) == 1 && paths[0] == "-"
+	if !stdin && has(paths, "-") {
+		return failf(2, "- (stdin) must be the only path.")
+	}
+	if stdin && flags["name"] == "" {
+		return failf(2, "upload - needs --name NAME.")
+	}
+	if stdin && (flags["photos"] != "" || flags["takeout"] != "" || flags["album-per-folder"] != "") {
+		return failf(2, "--photos, --takeout and --album-per-folder don't work with stdin.")
+	}
+	conflict := first(flags["on-conflict"], "rename")
+	if conflict != "rename" && conflict != "version" {
+		return failf(2, "--on-conflict is rename or version.")
 	}
 	if flags["photos"] != "" && flags["to"] != "" {
 		return failf(2, "Use --photos or --to, not both.")
@@ -778,13 +814,24 @@ func uploadCmd(flags map[string]string, pos []string) error {
 	if err != nil {
 		return err
 	}
-	jobs, err := collectJobs(paths, to, flags["photos"] != "", flags["takeout"] != "", flags["album-per-folder"] != "", false)
-	if err != nil {
+	var jobs []*job
+	if stdin {
+		tmp, size, err := spoolStdin()
+		if err != nil {
+			return failf(1, "%v", err)
+		}
+		defer os.Remove(tmp)
+		name, err := cleanRemote(flags["name"])
+		if err != nil {
+			return err
+		}
+		jobs = []*job{{local: tmp, remote: rjoin(to, name), size: size}}
+	} else if jobs, err = collectJobs(paths, to, flags["photos"] != "", flags["takeout"] != "", flags["album-per-folder"] != "", false, nil); err != nil {
 		return err
 	}
 	var n counts
 	if len(jobs) > 0 {
-		if n, err = uploadAll(c, jobs, jobsOf(flags), true, flags["photos"] != "", "rename"); err != nil {
+		if n, err = uploadAll(c, jobs, jobsOf(flags), true, flags["photos"] != "", conflict); err != nil {
 			return err
 		}
 	}
@@ -793,6 +840,23 @@ func uploadCmd(flags map[string]string, pos []string) error {
 		return failf(1, "%d files failed", n.failed)
 	}
 	return nil
+}
+
+// spoolStdin saves stdin to a temporary file (0600, removed by the caller) so it can be hashed and resumed.
+func spoolStdin() (string, int64, error) {
+	f, err := os.CreateTemp("", "nimbus-stdin-*")
+	if err != nil {
+		return "", 0, err
+	}
+	n, err := io.Copy(f, os.Stdin)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", 0, err
+	}
+	return f.Name(), n, nil
 }
 
 // ---- download ----
@@ -897,6 +961,10 @@ func downloadCmd(flags map[string]string, pos []string) error {
 	if err != nil {
 		return err
 	}
+	ref := flags["version"]
+	if ref != "" && node.Kind != "file" {
+		return failf(2, "Versions are for files.")
+	}
 	if node.Kind == "file" {
 		dest := node.Name
 		if len(pos) > 2 {
@@ -905,10 +973,18 @@ func downloadCmd(flags map[string]string, pos []string) error {
 				dest = filepath.Join(dest, node.Name)
 			}
 		}
-		if err := fetchTo(c, idOf(node), dest, int64(node.Size), nil); err != nil {
+		size, vid := int64(node.Size), (*string)(nil)
+		if ref != "" {
+			v, err := versionFor(c, node, remote, ref)
+			if err != nil {
+				return err
+			}
+			size, vid = int64(v.Size), &v.ID
+		}
+		if err := fetchTo(c, idOf(node), dest, size, vid); err != nil {
 			return err
 		}
-		fmt.Printf("downloaded %s (%d)\n", dest, int64(node.Size))
+		fmt.Printf("downloaded %s (%d)\n", dest, size)
 		return nil
 	}
 	base := first(node.Name, "files")
@@ -934,6 +1010,11 @@ func downloadCmd(flags map[string]string, pos []string) error {
 	}
 	failed := 0
 	for _, e := range tree.Entries {
+		if !validRel(e.Path) { // a path from the server never leaves the folder
+			failed++
+			fmt.Printf("failed %s: unsafe path from the server\n", e.Path)
+			continue
+		}
 		dest := filepath.Join(base, filepath.FromSlash(e.Path))
 		if e.Kind == "folder" {
 			_ = os.MkdirAll(dest, 0o755)
@@ -1154,32 +1235,24 @@ func mvCmd(flags map[string]string, pos []string) error {
 
 // ---- sync ----
 
-func syncCmd(flags map[string]string, pos []string) error {
-	if len(pos) < 3 {
-		return failf(2, "Usage: nimbus sync <local dir> <remote dir> [--dry-run]")
+// syncOneWay mirrors p.Local into p.Remote: uploads what is new or changed, trashes what is gone locally.
+func syncOneWay(c ctx, p pairSpec, flags map[string]string) (int, error) {
+	remote := p.Remote
+	if remote == "" && flags["force"] == "" && !p.Root {
+		return -1, failf(2, "That would mirror into the whole of My files and trash everything else there. Name a folder, or add --force.")
 	}
-	c, err := getCtx(flags)
+	if st, err := os.Stat(p.Local); err != nil || !st.IsDir() {
+		return -1, failf(2, "Not a folder: %s", p.Local)
+	}
+	ig := pairIgnorer(p)
+	rootName := filepath.Base(p.Local) + "/"
+	skip := func(rel string, isDir bool) bool { return ig.ignored(strings.TrimPrefix(rel, rootName), isDir) }
+	jobs, err := collectJobs([]string{p.Local}, "", false, false, false, true, skip)
 	if err != nil {
-		return err
+		return -1, err
 	}
-	remote, err := cleanRemote(pos[2])
-	if err != nil {
-		return err
-	}
-	if remote == "" && flags["force"] == "" {
-		return failf(2, "That would mirror into the whole of My files and trash everything else there. Name a folder, or add --force.")
-	}
-	if st, err := os.Stat(pos[1]); err != nil || !st.IsDir() {
-		return failf(2, "Not a folder: %s", pos[1])
-	}
-	jobs, err := collectJobs([]string{pos[1]}, "", false, false, false, true)
-	if err != nil {
-		return err
-	}
-	abs, _ := filepath.Abs(pos[1])
-	root := filepath.Base(abs) + "/"
 	for _, j := range jobs {
-		j.remote = strings.TrimPrefix(j.remote, root)
+		j.remote = strings.TrimPrefix(j.remote, rootName)
 	}
 	var hashErr error
 	var hashMu sync.Mutex
@@ -1194,14 +1267,14 @@ func syncCmd(flags map[string]string, pos []string) error {
 		j.sha = sha
 	})
 	if hashErr != nil {
-		return hashErr
+		return -1, hashErr
 	}
 	node, err := resolveRemote(c, remote)
 	if err != nil {
-		return err
+		return -1, err
 	}
 	if node != nil && node.Kind == "file" {
-		return failf(1, "/%s is a file.", remote)
+		return -1, failf(1, "/%s is a file.", remote)
 	}
 	var tree struct {
 		Entries   []treeEntry
@@ -1213,12 +1286,19 @@ func syncCmd(flags map[string]string, pos []string) error {
 			q += "?folder=" + id
 		}
 		if _, err := fcall(c, "GET", q, nil, &tree); err != nil {
-			return err
+			return -1, err
 		}
 	}
 	if tree.Truncated {
-		return failf(1, "That remote folder is too big to compare in one go.")
+		return -1, failf(1, "That remote folder is too big to compare in one go.")
 	}
+	var kept []treeEntry
+	for _, e := range tree.Entries {
+		if !ig.ignored(e.Path, e.Kind != "file") {
+			kept = append(kept, e)
+		}
+	}
+	tree.Entries = kept
 	local := make([]localFile, len(jobs))
 	for i, j := range jobs {
 		local[i] = localFile{j.remote, j.sha, j.size}
@@ -1232,7 +1312,7 @@ func syncCmd(flags map[string]string, pos []string) error {
 			fmt.Printf("would upload /%s\n", rjoin(remote, p))
 		}
 		fmt.Printf("dry run: %d to upload, %d to trash\n", len(upload), len(trash))
-		return nil
+		return 0, nil
 	}
 	for i := 0; i < len(trash); i += 1000 {
 		chunk := trash[i:min(i+1000, len(trash))]
@@ -1241,7 +1321,7 @@ func syncCmd(flags map[string]string, pos []string) error {
 			ids[k] = t.ID
 		}
 		if _, err := fcall(c, "POST", "/items/trash", map[string]any{"ids": ids}, nil); err != nil {
-			return err
+			return -1, err
 		}
 		for _, t := range chunk {
 			fmt.Printf("trashed /%s\n", rjoin(remote, t.Path))
@@ -1262,12 +1342,12 @@ func syncCmd(flags map[string]string, pos []string) error {
 	var n counts
 	if len(todo) > 0 {
 		if n, err = uploadAll(c, todo, jobsOf(flags), false, false, "version"); err != nil {
-			return err
+			return -1, err
 		}
 	}
 	fmt.Printf("%d uploaded, %d trashed, %d failed\n", n.uploaded, len(trash), n.failed)
 	if n.failed > 0 {
-		return failf(1, "%d files failed", n.failed)
+		return n.failed, failf(1, "%d files failed", n.failed)
 	}
-	return nil
+	return 0, nil
 }

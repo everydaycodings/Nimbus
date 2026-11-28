@@ -99,13 +99,13 @@ func TestCollectJobs(t *testing.T) {
 		}
 		return
 	}
-	plain, _ := collectJobs([]string{root, filepath.Join(root, "a.txt")}, "Backup/x", false, false, false, false)
+	plain, _ := collectJobs([]string{root, filepath.Join(root, "a.txt")}, "Backup/x", false, false, false, false, nil)
 	want := []string{"Backup/x/trip/a.txt", "Backup/x/trip/day1/p.MOV", "Backup/x/trip/day1/p.jpg", "Backup/x/trip/day1/p.jpg.json", "Backup/x/a.txt"}
 	if !reflect.DeepEqual(remotes(plain), want) {
 		t.Fatalf("got %v", remotes(plain))
 	}
 
-	tk, _ := collectJobs([]string{root}, "", true, true, true, false)
+	tk, _ := collectJobs([]string{root}, "", true, true, true, false, nil)
 	month := monthDir(time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC))
 	want = []string{"Camera/2020/06/a.txt", month + "/p.MOV", month + "/p.jpg"}
 	if !reflect.DeepEqual(remotes(tk), want) {
@@ -119,7 +119,9 @@ func TestCollectJobs(t *testing.T) {
 
 func TestSyncDiff(t *testing.T) {
 	s := func(v string) *string { return &v }
-	e := func(path, kind string, sha *string, size float64) treeEntry { return treeEntry{ID: path, Path: path, Kind: kind, Size: size, Sha256: sha} }
+	e := func(path, kind string, sha *string, size float64) treeEntry {
+		return treeEntry{ID: path, Path: path, Kind: kind, Size: size, Sha256: sha}
+	}
 	local := []localFile{{"same.txt", "aa", 1}, {"changed.txt", "bb", 1}, {"new.txt", "cc", 1}, {"d/keep.txt", "dd", 1}, {"nohash.txt", "ee", 5}}
 	remote := []treeEntry{
 		e("same.txt", "file", s("aa"), 1), e("changed.txt", "file", s("zz"), 1), e("d", "folder", nil, 0),

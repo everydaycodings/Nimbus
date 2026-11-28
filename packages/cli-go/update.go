@@ -104,6 +104,11 @@ func uninstallCmd(flags map[string]string) error {
 			return nil
 		}
 	}
+	if name, err := serviceRemove(); err != nil {
+		fmt.Fprintf(os.Stderr, "nimbus: couldn't remove the sync service: %v\n", err)
+	} else if name != "" {
+		fmt.Printf("removed %s\n", name)
+	}
 	if err := logout(); err != nil {
 		return err
 	}
