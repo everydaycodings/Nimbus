@@ -9,6 +9,8 @@ export type Quality = (typeof QUALITIES)[number]
 // The ~1920 px JPEG a TV shows for a photo, made on first cast and kept.
 export const PREVIEW_PX = 1920
 export const previewKey = (key: string) => `previews/${key}.${PREVIEW_PX}.jpg`
+// The clip inside a Motion Photo, taken out by the worker (scripts/live.ts) and kept like a preview.
+export const motionKey = (key: string) => `motion/${key}.mp4`
 export { RAW as RAW_EXT } from "./file-rules.ts"
 
 export const renditionKey = (key: string, height: number) =>

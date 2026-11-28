@@ -22,6 +22,7 @@ import { albumPreviewUrl } from "@/app/a/actions"
 import { transferPreviewUrl } from "@/app/t/actions"
 import { albumNode, openAlbumLink } from "@/lib/album-links"
 import { presignGet } from "@/lib/s3"
+import { liveClip } from "@/lib/stacks"
 import { copiesOf, readyHeights, streamUrl } from "@/lib/video-copies"
 import { signUploadToken, splitPath } from "@/lib/upload-rules"
 import {
@@ -59,6 +60,20 @@ export async function linkCopies(token: string, id: string): Promise<number[]> {
     key = node?.kind === "file" ? node.key : null
   }
   return key ? readyHeights(await copiesOf(key)) : []
+}
+
+// The clip behind a photo on a share or album link (a Live Photo's video, a Motion Photo's clip), or null. The
+// photo must be one the link shows; its video needn't be.
+export async function linkLive(token: string, id: string): Promise<string | null> {
+  const t = String(token)
+  if (t.startsWith("t:")) return null
+  if (t.startsWith("a:")) {
+    const link = await openAlbumLink(t.slice(2))
+    return link && (await albumNode(link, String(id)))?.key ? liveClip(String(id)) : null
+  }
+  const link = await openLink(t)
+  const node = link?.allowView ? await linkNode(link, String(id)) : null
+  return node?.kind === "file" && node.key ? liveClip(node.id) : null
 }
 
 // `quality`: a video's ready data-saver copy under the same link checks, else the original.

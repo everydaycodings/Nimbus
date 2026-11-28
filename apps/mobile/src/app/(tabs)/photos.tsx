@@ -1,3 +1,4 @@
+import type { PhotoItem } from "@nimbus/shared/api"
 import { type MonthCount, monthAt, monthLayout, monthTitle } from "@nimbus/shared/photos"
 import { router } from "expo-router"
 import { CheckSquare, GridFour, MapPin, Slideshow, SlidersHorizontal, SquaresFour, Star } from "phosphor-react-native"
@@ -13,8 +14,11 @@ import { RatingFilterSheet, ShiftSheet } from "@/components/photo-meta-ui"
 import { PhotoSettings } from "@/components/photo-settings"
 import { usePhotoSheet } from "@/components/photo-sheets"
 import { GAP, PhotoTile } from "@/components/photo-grid"
+import { StackTrashDialog } from "@/components/stack-trash"
+import { useSnack } from "@/components/snackbar"
 import { Bar, Button, IconButton, Spinner, Text } from "@/components/ui"
-import { useApi } from "@/lib/files"
+import { errorText } from "@/lib/api"
+import { useApi, useFileActions } from "@/lib/files"
 import { pickLocation, usePhotoMeta } from "@/lib/photo-meta"
 import { photoRows, type PhotoRow } from "@/lib/photo-rows"
 import { localDate, useMemories, usePhotoMonths, usePhotos } from "@/lib/photos"
@@ -121,6 +125,11 @@ export default function Photos() {
   const [picked, setPicked] = useState<Set<string> | null>(null)
   const [shifting, setShifting] = useState(false)
   const applyMeta = usePhotoMeta()
+  // Stack the picked photos, or move them to the trash (a Live Photo's video goes too; stacks ask first).
+  const api = useApi()
+  const actions = useFileActions()
+  const snack = useSnack()
+  const [trashAsk, setTrashAsk] = useState<PhotoItem[] | null>(null)
   const photos = usePhotos(filter)
   const months = usePhotoMonths().data
   const counts = useMemo(() => (!filtered && months && months.length >= 2 ? new Map(months.map((x) => [x.m, x.n])) : undefined), [months, filtered])
@@ -184,6 +193,22 @@ export default function Photos() {
       }),
     [items, hasNextPage, fetchNextPage]
   )
+
+  const pickedItems = picked ? photos.items.filter((p) => picked.has(p.id)) : []
+  const stackPicked = async () => {
+    try {
+      await api.post("/stacks", { nodeIds: [...picked!] })
+      setPicked(null)
+      actions.refresh()
+      snack({ text: "Stacked." })
+    } catch (e) {
+      snack({ text: errorText(e), error: true })
+    }
+  }
+  const trashPicked = (all?: boolean) => {
+    void actions.trash(pickedItems, { photos: true, all })
+    setPicked(null)
+  }
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollY.value = e.nativeEvent.contentOffset.y
@@ -313,12 +338,15 @@ export default function Photos() {
             />
           )}
           {picked && (
-            <View style={{ position: "absolute", left: 12, right: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: radius.pill, backgroundColor: c.muted, borderWidth: 1, borderColor: c.border }}>
+            <View style={{ position: "absolute", left: 12, right: 12, bottom: 12, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 8, borderRadius: radius.sheet, backgroundColor: c.muted, borderWidth: 1, borderColor: c.border }}>
               <Text variant="label" style={{ flex: 1, paddingLeft: 8, fontVariant: ["tabular-nums"] }}>{picked.size ? `${picked.size} selected` : "Pick photos"}</Text>
+              <Button variant="outlined" label="Stack" disabled={picked.size < 2 || pickedItems.some((p) => p.fromPartner)} onPress={stackPicked} />
+              <Button variant="outlined" label="Trash" disabled={!picked.size || pickedItems.some((p) => p.fromPartner)} onPress={() => (pickedItems.some((p) => p.stackId) ? setTrashAsk(pickedItems) : trashPicked())} />
               <Button variant="outlined" label="Adjust date" disabled={!picked.size || [...picked].some((id) => photos.items.find((p) => p.id === id)?.fromPartner)} onPress={() => setShifting(true)} />
               <Button variant="outlined" label="Set location" icon={<MapPin size={18} color={c.foreground} />} disabled={!picked.size || [...picked].some((id) => photos.items.find((p) => p.id === id)?.fromPartner)} onPress={() => pickLocation([...picked])} />
             </View>
           )}
+          {trashAsk && <StackTrashDialog items={trashAsk} onChoose={trashPicked} onClose={() => setTrashAsk(null)} />}
           {total > box.h * 2 && <FastScroller height={box.h} total={total} scrollY={scrollY} rows={rows} layout={layout} months={counts ? months! : []} onJump={(y) => list.current?.scrollToOffset({ offset: y, animated: false })} />}
         </View>
       </GestureDetector>

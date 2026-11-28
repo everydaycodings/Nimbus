@@ -370,9 +370,10 @@ export function useFileActions() {
           { op: { op: "star", ids: ids(items), starred: on }, label: `${on ? "Star" : "Unstar"} ${label(items)}` }
         )
       },
-      trash: (items: Item[]) =>
+      // `photos`: from a photo list, where a Live Photo's video goes too (and `all`: whole stacks). Offline, only the picked ones are queued.
+      trash: (items: Item[], opts?: { photos?: boolean; all?: boolean }) =>
         run(
-          () => api.post("/items/trash", { ids: ids(items) }),
+          () => api.post("/items/trash", { ids: ids(items), ...(opts?.photos || opts?.all ? { photos: true, all: opts.all } : {}) }),
           `Moved ${label(items)} to the trash.`,
           () => restore(items),
           { op: { op: "trash", ids: ids(items) }, label: `Move ${label(items)} to the trash` }

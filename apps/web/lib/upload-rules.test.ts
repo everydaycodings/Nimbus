@@ -102,6 +102,8 @@ test("orphans only picks old, unreferenced keys under known prefixes", () => {
     "renditions/lost.1080.mp4",
     "previews/used.1920.jpg",
     "previews/lost.1920.jpg",
+    "motion/used.mp4",
+    "motion/lost.mp4",
     "avatars/me-1.jpg",
     "avatars/gone-2.jpg",
     "backups/db/2026.dump",
@@ -123,6 +125,7 @@ test("orphans only picks old, unreferenced keys under known prefixes", () => {
     "thumbs/lost.webp",
     "renditions/lost.480.mp4",
     "previews/lost.1920.jpg",
+    "motion/lost.mp4",
     "avatars/gone-2.jpg",
   ])
 })

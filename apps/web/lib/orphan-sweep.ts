@@ -19,7 +19,7 @@ export async function sweepOrphans(): Promise<SweepResult> {
   // Listed before the references are read, so an object that lands in between
   // is either missing from the list or already referenced.
   const objects = (
-    await Promise.all(["", "thumbs/", "renditions/", "previews/", "avatars/"].map((p) => listKeys(p)))
+    await Promise.all(["", "thumbs/", "renditions/", "previews/", "motion/", "avatars/"].map((p) => listKeys(p)))
   ).flat()
   const [files, avatars, live] = await Promise.all([
     db.execute<{ k: string }>(sql`

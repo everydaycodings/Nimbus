@@ -3,10 +3,12 @@
 import {
   CheckIcon,
   CheckSquareIcon,
+  CircleDashedIcon,
   ImageIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   PlayIcon,
+  StackIcon,
   UsersIcon,
 } from "@phosphor-icons/react"
 import { groupByMonth, type MonthCount, monthLayout, monthTitle } from "@nimbus/shared/photos"
@@ -30,18 +32,20 @@ import {
   refreshPeople,
   usePeople,
 } from "@/components/people"
+import { LivePlayer, isLive, reducedMotion } from "@/components/live-photo"
 import { LocationDialog, ShiftDialog } from "@/components/photo-meta"
 import { PhotoMenu } from "@/components/photo-menu"
 import { PhotosRail } from "@/components/photos-rail"
 import { canEditItem, Previewer } from "@/components/previewer"
 import { Slideshow } from "@/components/slideshow"
+import { StackStrip, TrashStackDialog } from "@/components/stack-strip"
 import type { PlaceStart } from "@/components/text-places"
 import { Thumb } from "@/components/thumb"
 import { useNotice } from "@/components/toaster"
 import { Button } from "@/components/ui/button"
 import { IMAGE, VIDEO } from "@/lib/file-rules"
 import { cn } from "@/lib/utils"
-import type { PartnerShare, PhotoItem, PhotoMonthsResponse, PhotoPerson, SmartGroup } from "@nimbus/shared/api"
+import type { PartnerShare, PhotoItem, PhotoMonthsResponse, PhotoPerson, SmartGroup, StackResponse } from "@nimbus/shared/api"
 
 type Page = { items: PhotoItem[]; total: number; nextCursor: string | null }
 
@@ -102,6 +106,8 @@ const TILE_GAP = 4
 // Newest first, like the server's order.
 const newest = (a: PhotoItem, b: PhotoItem) => (a.takenAt === b.takenAt ? (a.id < b.id ? 1 : -1) : a.takenAt < b.takenAt ? 1 : -1)
 const utcMonth = (p: PhotoItem) => p.takenAt.slice(0, 7)
+const send = (url: string, method: string, body?: unknown) =>
+  fetch(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
 
 // Every photo and video of mine by date taken, month by month. The same
 // endpoint as the app's Photos tab.
@@ -153,6 +159,11 @@ export function PhotosTimeline({
   const [picked, setPicked] = useState<Set<string> | null>(null)
   const [moving, setMoving] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A Live tile under the mouse plays its clip; a stack being viewed: its photos, the cover and the one shown.
+  const [hover, setHover] = useState<string | null>(null)
+  const [stack, setStack] = useState<{ id: string; items: PhotoItem[]; cover: string | null } | null>(null)
+  const [member, setMember] = useState<{ cell: string; id: string } | null>(null)
+  const [trashing, setTrashing] = useState(false)
   // The scrubber (all photos only): every month's count up front, and a month's photos are fetched when it
   // scrolls into view or the rail jumps to it. `done` are the months whose photos are all in `all`.
   // Months are UTC, like the server's counts, so a header's count always matches its photos.
@@ -347,7 +358,39 @@ export function PhotosTimeline({
   }
 
   const stills = items.filter((p) => IMAGE.test(p.name))
-  const shown = open === null ? null : items[open]
+  const cell = open === null ? null : items[open]
+  const shown = (stack && cell?.stackId === stack.id && stack.items.find((m) => m.id === (member?.cell === cell?.id ? member.id : null))) || cell
+  // Opening a stack's cover loads its photos for the strip under the viewer.
+  const stackId = cell?.stackId ?? null
+  useEffect(() => {
+    if (!stackId) return
+    let live = true
+    void fetch(`/api/v1/stacks/${stackId}`)
+      .then((r) => (r.ok ? (r.json() as Promise<StackResponse>) : null))
+      .then((r) => live && setStack(r && { id: stackId, ...r }))
+    return () => {
+      live = false
+    }
+  }, [stackId])
+  const fail = async (res: Response, text: string) =>
+    notice({ text: ((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? text, error: true })
+  async function stackAction(run: () => Promise<Response>, ok: string) {
+    setBusy(true)
+    const res = await run().catch(() => null)
+    setBusy(false)
+    if (!res?.ok) return res ? void fail(res, "Couldn't change the stack.") : notice({ text: "Couldn't change the stack.", error: true })
+    setOpen(null)
+    setPicked(null)
+    notice({ text: ok })
+    await reload()
+  }
+  // Photos picked in Photos; stacks hold the picked cover's other photos too.
+  const inStacks = picked ? items.filter((p) => picked.has(p.id) && p.stackId) : []
+  const stackTotal = [...new Map(inStacks.map((p) => [p.stackId, p.stackCount ?? 0])).values()].reduce((a, b) => a + b, 0)
+  const trashPicked = (all: boolean) => {
+    setTrashing(false)
+    return stackAction(() => send("/api/v1/items/trash", "POST", { ids: [...picked!], photos: true, all }), all ? "Moved the stacks to the trash." : "Moved to the trash.")
+  }
   // Stepping to the end of what's loaded asks for the next page.
   const step = (by: number) => () => {
     if (open === null) return
@@ -523,11 +566,22 @@ export function PhotosTimeline({
                       }
                       aria-label={p.name}
                       aria-pressed={picked ? picked.has(p.id) : undefined}
+                      onPointerEnter={(e) => e.pointerType === "mouse" && isLive(p) && !picked && !reducedMotion() && setHover(p.id)}
+                      onPointerLeave={() => setHover(null)}
                       className="relative block aspect-square w-full overflow-hidden rounded-md bg-muted/40 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     >
                       <Thumb item={p} make={false} className="absolute inset-0">
                         <ImageIcon weight="light" className="absolute inset-0 m-auto size-8 text-muted-foreground" />
                       </Thumb>
+                      {hover === p.id && (
+                        <LivePlayer id={p.id} run={1} onState={(on) => on || setHover(null)} className="absolute inset-0 size-full object-cover" />
+                      )}
+                      {isLive(p) && !picked && p.scan !== "infected" && (
+                        <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/60 py-0.5 pr-2 pl-1 text-[11px] font-medium text-white">
+                          <CircleDashedIcon weight="bold" className="size-3.5" />
+                          Live
+                        </span>
+                      )}
                       {p.fromPartner && (
                         <span
                           title={`From ${p.owner}`}
@@ -557,9 +611,19 @@ export function PhotosTimeline({
                         </span>
                       )}
                       {picked?.has(p.id) && <span aria-hidden className="absolute inset-0 ring-4 ring-inset ring-brand/70" />}
-                      {VIDEO.test(p.name) && (
-                        <span className="absolute right-1 bottom-1 grid size-6 place-items-center rounded-full bg-black/60 text-white">
-                          <PlayIcon weight="fill" className="size-3" />
+                      {(VIDEO.test(p.name) || (p.stackCount ?? 0) > 1) && (
+                        <span className="absolute right-1 bottom-1 flex items-center gap-1">
+                          {(p.stackCount ?? 0) > 1 && (
+                            <span title={`Stack of ${p.stackCount}`} className="flex h-6 items-center gap-1 rounded-full bg-black/60 px-2 text-[11px] font-medium text-white tabular-nums">
+                              <StackIcon weight="fill" className="size-3" />
+                              {p.stackCount}
+                            </span>
+                          )}
+                          {VIDEO.test(p.name) && (
+                            <span className="grid size-6 place-items-center rounded-full bg-black/60 text-white">
+                              <PlayIcon weight="fill" className="size-3" />
+                            </span>
+                          )}
                         </span>
                       )}
                     </button>
@@ -597,6 +661,21 @@ export function PhotosTimeline({
         onPrev={open ? step(-1) : undefined}
         onNext={open !== null && open < items.length - 1 ? step(1) : undefined}
         position={shown ? `${open! + 1} of ${total}` : undefined}
+        strip={
+          stack &&
+          cell?.stackId === stack.id &&
+          shown && (
+            <StackStrip
+              items={stack.items}
+              cover={stack.cover}
+              shownId={shown.id}
+              busy={busy}
+              onShow={(id) => setMember({ cell: cell!.id, id })}
+              onCover={() => void stackAction(() => send(`/api/v1/stacks/${stack.id}`, "PATCH", { coverNodeId: shown.id }), "Cover changed.")}
+              onUnstack={() => void stackAction(() => send(`/api/v1/stacks/${stack.id}`, "DELETE"), "Stack taken apart.")}
+            />
+          )
+        }
         start={start}
         onDetails={shown ? () => (setDetails(shown), setDetailsOpen(true)) : undefined}
         editable={canEditItem(shown)}
@@ -651,6 +730,22 @@ export function PhotosTimeline({
               </Button>
             </>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!mineOnly || picked.size < 2 || busy}
+            onClick={() => void stackAction(() => send("/api/v1/stacks", "POST", { nodeIds: [...picked] }), "Stacked.")}
+          >
+            Stack
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!mineOnly || !picked.size || busy}
+            onClick={() => (inStacks.length ? setTrashing(true) : void trashPicked(false))}
+          >
+            Move to trash
+          </Button>
           <Button variant="outline" size="sm" disabled={!mineOnly} onClick={() => setShifting(true)}>
             Adjust date
           </Button>
@@ -662,6 +757,13 @@ export function PhotosTimeline({
           </Button>
         </div>
       )}
+      <TrashStackDialog
+        open={trashing}
+        all={stackTotal}
+        picked={picked?.size ?? 0}
+        onChoose={(all) => void trashPicked(all)}
+        onClose={() => setTrashing(false)}
+      />
       <ShiftDialog
         open={shifting}
         count={picked?.size ?? 0}

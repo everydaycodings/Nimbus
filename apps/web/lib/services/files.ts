@@ -33,6 +33,7 @@ import { recordOne } from "@/lib/activity"
 import { getFolder, getPath, markOpened, UUID } from "@/lib/files"
 import { checkStorage } from "@/lib/quota"
 import { photoMeta } from "@/lib/services/photo-meta"
+import { trashPhotos, withLive, withTrashed } from "@/lib/stacks"
 import type { Me } from "@/lib/session"
 import { restoreNode } from "@/lib/tree"
 import {
@@ -66,9 +67,11 @@ export async function renameItem(me: Me, id: string, raw: string): Promise<Resul
 export async function moveItems(
   me: Me,
   rawIds: string[],
-  parentId: string | null
+  parentId: string | null,
+  // From Photos: a Live Photo's video moves with its still.
+  photos = false
 ): Promise<Result> {
-  const r = await moveAs(me.id, rawIds, parentId)
+  const r = await moveAs(me.id, photos ? await withLive(rawIds) : rawIds, parentId)
   if (r.error) return r
   return {}
 }
@@ -88,15 +91,16 @@ export async function setStarred(me: Me, rawIds: string[], starred: boolean) {
       .where(and(eq(stars.userId, me.id), inArray(stars.nodeId, ids)))
 }
 
-export async function trashItems(me: Me, rawIds: string[]): Promise<Result> {
-  const r = await trashAs(me.id, rawIds)
+// `photos`: from Photos, where a Live Photo's video goes too; `all` also takes whole stacks (see lib/stacks trashPhotos).
+export async function trashItems(me: Me, rawIds: string[], photos?: { all?: boolean }): Promise<Result> {
+  const r = photos ? await trashPhotos(me, rawIds, photos.all) : await trashAs(me.id, rawIds)
   if (r.error) return r
   return {}
 }
 
 // One transaction per item, so a name clash on one doesn't hold back the rest.
 export async function restoreItems(me: Me, rawIds: string[]): Promise<Result> {
-  const ids = cleanIds(rawIds)
+  const ids = await withTrashed(rawIds)
   // Editors can undo their own trashing.
   const owner = await ownerIfAll(me.id, ids, "editor", { trashed: true })
   if (!owner) return { error: NOT_ALLOWED }
