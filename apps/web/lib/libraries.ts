@@ -120,7 +120,14 @@ export async function addLibrary(o: { name: string; dir: string; ownerId: string
 export const scanNow = (id: string) => enqueueLibrary("walk", { libraryId: id }, `walk-${id}`)
 
 // Deletes library nodes matching `where`, with their rows, derived thumbnails and copies. The disk files stay.
-async function purge(where: SQL) {
+async function purge(offline: SQL) {
+  // Never a folder that still holds something online, however deep: deleting it would cascade to those files.
+  const where = sql`(${offline}) and not exists (
+    with recursive d as (
+      select c.id, c.offline_at from nodes c where c.parent_id = nodes.id
+      union all
+      select c.id, c.offline_at from nodes c join d on c.parent_id = d.id)
+    select 1 from d where d.offline_at is null)`
   const keys = await db.transaction(async (tx) => {
     await sync(tx)
     const rows = await tx.execute<{ s3_key: string }>(sql`

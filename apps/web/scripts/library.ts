@@ -154,6 +154,8 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
         and s3_key = any(${gone.map((r) => libKey(libraryId, r))}::text[])`
     const cache = new Map<string, string>([["", l.rootNodeId!]])
     const same: string[] = []
+    // Every file found this batch, whatever happened to it: its folders are seen too.
+    const touched: string[] = []
     for (const [rel, now] of found) {
       const key = libKey(libraryId, rel)
       const row = had.get(key)
@@ -161,8 +163,11 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
       const name = rel.slice(rel.lastIndexOf("/") + 1)
       const mime = lookup(name) || "application/octet-stream"
       const at = new Date(now.mtime)
-      if (how === "same") same.push(row!.id)
-      else if (how === "changed") {
+      if (how === "same") {
+        same.push(row!.id)
+        touched.push(row!.id)
+      } else if (how === "changed") {
+        touched.push(row!.id)
         // The version is updated in place; everything worked out from the old bytes is dropped so the sweeps redo it.
         await tx`update file_versions set size = ${now.size}, mime = ${mime}, src_mtime = ${now.mtime}, created_at = ${at},
           thumb = null, sha256 = null, etag = null, gps_checked = false, xmp_checked = false, ml_done = '{}',
@@ -188,13 +193,23 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
           insert into file_versions (node_id, s3_key, size, mime, number, src_mtime, created_at)
           values (${n.id}, ${key}, ${now.size}, ${mime}, 1, ${now.mtime}, ${at}) returning id`
         await tx`update nodes set current_version_id = ${v.id} where id = ${n.id}`
+        touched.push(n.id)
         derive.push(v.id)
       }
     }
-    if (same.length) await tx`update nodes set lib_seen = ${currentGen}, offline_at = null where id = any(${same}::uuid[])`
-    // The folders on the way to these files are seen too (a folder is offline only when nothing inside was found).
-    const dirs = [...cache.values()].filter((id) => id !== l.rootNodeId)
-    if (dirs.length) await tx`update nodes set lib_seen = ${currentGen}, offline_at = null where id = any(${dirs}::uuid[])`
+    // greatest(): a batch retried after a newer scan started must not pull lib_seen back down.
+    if (same.length)
+      await tx`update nodes set lib_seen = greatest(coalesce(lib_seen, 0), ${currentGen}), offline_at = null where id = any(${same}::uuid[])`
+    // The folders on the way to every file found are seen too, unchanged files included: a folder is offline only
+    // when nothing inside it was found.
+    if (touched.length)
+      await tx`with recursive up as (
+          select parent_id as id from nodes where id = any(${touched}::uuid[])
+          union
+          select n.parent_id from nodes n join up on n.id = up.id where n.parent_id is not null and n.library_id = ${libraryId}
+        )
+        update nodes set lib_seen = greatest(coalesce(lib_seen, 0), ${currentGen}), offline_at = null
+        where id in (select id from up) and library_id = ${libraryId} and id <> ${l.rootNodeId!}`
   })
   for (const v of derive) await enqueueDerive(v).catch(() => {})
   await note(libraryId, errors.slice(0, 5))
