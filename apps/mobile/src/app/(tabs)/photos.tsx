@@ -116,8 +116,11 @@ function FastScroller({ height, total, scrollY, rows, layout, months, cancel, fa
     >
       <Animated.View pointerEvents="none" style={[{ position: "absolute", right: 4, top: 0, width: drag === null ? 4 : 6, height: HANDLE_H, borderRadius: 3, backgroundColor: drag === null ? "rgba(255,255,255,0.35)" : c.brand }, handle]}>
         {drag && (
-          <View style={{ position: "absolute", right: 16, top: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.muted, borderWidth: 1, borderColor: c.border }}>
-            <Text variant="label" numberOfLines={1}>{monthTitle(drag, LONG)}</Text>
+          // A wide box of its own: inside the 6px handle the pill would get no room for its text.
+          <View style={{ position: "absolute", right: 16, top: 6, width: 240, alignItems: "flex-end" }}>
+            <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.muted, borderWidth: 1, borderColor: c.border }}>
+              <Text variant="label" numberOfLines={1}>{monthTitle(drag, LONG)}</Text>
+            </View>
           </View>
         )}
       </Animated.View>
