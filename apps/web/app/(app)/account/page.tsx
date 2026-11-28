@@ -310,53 +310,6 @@ export default async function AccountPage() {
         )}
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Notifications</CardTitle>
-          <CardDescription>
-            {email
-              ? "Choose where each kind reaches you: under the bell, by email, or both."
-              : "Choose where each kind reaches you. This Nimbus can't send email yet, so email choices apply once an admin sets it up."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form action={setNotificationPrefs} className="flex flex-col gap-4">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-xs text-muted-foreground">
-                  <th className="pb-2 text-left font-medium">Tell me when</th>
-                  <th className="w-16 pb-2 font-medium">Bell</th>
-                  <th className="w-16 pb-2 font-medium">Email</th>
-                </tr>
-              </thead>
-              <tbody>
-                {prefs
-                  .filter(
-                    (p) => !ADMIN_KINDS.includes(p.kind) || isAdmin(me.role)
-                  )
-                  .map((p) => (
-                    <tr key={p.kind} className="border-t">
-                      <td className="py-2.5 pr-3">{KIND_LABEL[p.kind]}</td>
-                      {(["bell", "email"] as const).map((c) => (
-                        <td key={c} className="py-2.5 text-center">
-                          <input
-                            type="checkbox"
-                            name={`${p.kind}:${c}`}
-                            defaultChecked={p[c]}
-                            aria-label={`${KIND_LABEL[p.kind]}: ${c}`}
-                            className="size-4 cursor-pointer align-middle accent-primary"
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-            <SubmitButton className="self-start">Save</SubmitButton>
-          </form>
-        </CardContent>
-      </Card>
-
       {settings.deviceLinks && (
         <Card id="sign-in-device">
           <CardHeader>
@@ -509,6 +462,53 @@ export default async function AccountPage() {
               </select>
             </label>
             <SubmitButton>Save</SubmitButton>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card id="notifications" className="scroll-mt-20">
+        <CardHeader>
+          <CardTitle className="text-base">Notifications</CardTitle>
+          <CardDescription>
+            {email
+              ? "Choose where each kind reaches you: under the bell, by email, or both."
+              : "Choose where each kind reaches you. This Nimbus can't send email yet, so email choices apply once an admin sets it up."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form action={setNotificationPrefs} className="flex flex-col gap-4">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-muted-foreground">
+                  <th className="pb-2 text-left font-medium">Tell me when</th>
+                  <th className="w-16 pb-2 font-medium">Bell</th>
+                  <th className="w-16 pb-2 font-medium">Email</th>
+                </tr>
+              </thead>
+              <tbody>
+                {prefs
+                  .filter(
+                    (p) => !ADMIN_KINDS.includes(p.kind) || isAdmin(me.role)
+                  )
+                  .map((p) => (
+                    <tr key={p.kind} className="border-t">
+                      <td className="py-2.5 pr-3">{KIND_LABEL[p.kind]}</td>
+                      {(["bell", "email"] as const).map((c) => (
+                        <td key={c} className="py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            name={`${p.kind}:${c}`}
+                            defaultChecked={p[c]}
+                            aria-label={`${KIND_LABEL[p.kind]}: ${c}`}
+                            className="size-4 cursor-pointer align-middle accent-primary"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+            <SubmitButton className="self-start">Save</SubmitButton>
           </form>
         </CardContent>
       </Card>
