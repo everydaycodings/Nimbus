@@ -12,6 +12,7 @@ import {
   FileVideoIcon,
   FileZipIcon,
   FolderIcon,
+  HardDrivesIcon,
   UsersThreeIcon,
 } from "@phosphor-icons/react"
 
@@ -143,6 +144,13 @@ export const SYSTEM: Record<
       move: "the next scan or upload makes a new Documents folder",
       delete: "the next scan or upload makes a new Documents folder",
     },
+  },
+  library: {
+    icon: HardDrivesIcon,
+    label: "Library",
+    // Library folders are read-only, so the change menus never show; these are only here to complete the record.
+    warn: "This folder is a library on your server's disk.",
+    effect: { rename: "nothing changes", move: "nothing changes", delete: "nothing changes" },
   },
   partner: {
     icon: UsersThreeIcon,

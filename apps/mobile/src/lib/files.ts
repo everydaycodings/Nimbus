@@ -278,7 +278,7 @@ export type FileSheet =
 // `context` is the role in the folder being viewed; "owner" everywhere else.
 export const roleOf = (item: Item, context: Role = "owner"): Role => item.role ?? context
 export const editable = (items: Item[], context?: Role) =>
-  items.length > 0 && items.every((i) => roleOf(i, context) !== "viewer" && !i.shortcut)
+  items.length > 0 && items.every((i) => roleOf(i, context) !== "viewer" && !i.shortcut && !i.readOnly)
 // The server has the last word: an owner can turn sharing off for editors.
 export const shareable = (item: Item, context?: Role) => !item.shortcut && roleOf(item, context) !== "viewer"
 

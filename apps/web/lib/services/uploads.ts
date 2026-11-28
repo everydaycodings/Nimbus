@@ -6,7 +6,8 @@ import { db } from "@/lib/db"
 import { fileVersions, nodes } from "@/lib/db/schema"
 import { addToNamedAlbum } from "@/lib/services/albums"
 import { applyMeta } from "@/lib/photo-meta"
-import { accessOne, atLeast, folderOwner, viewable } from "@/lib/access"
+import { accessOne, atLeast, folderOwner, viewable, writeRole } from "@/lib/access"
+import { refusal } from "@/lib/tree-ops"
 import { recordOne } from "@/lib/activity"
 import { getPath, markOpened, openableFile, UUID } from "@/lib/files"
 import { formatBytes, isRaw, zipName } from "@/lib/file-rules"
@@ -82,7 +83,7 @@ export async function planUpload(
     return { ...plan, error: "Upload at most 10,000 items at a time." }
   // Uploads into a shared folder belong to, and count against, its owner.
   const owner = await parentOwner(me.id, parentId)
-  if (!owner) return { ...plan, error: GONE }
+  if (!owner) return { ...plan, error: await refusal(me.id, [parentId], GONE) }
 
   const limits = await uploadLimits()
   const files: { path: string; names: string[]; size: number }[] = []
@@ -545,7 +546,7 @@ export async function zipManifest(me: Me, ids: string[]): Promise<ZipManifest> {
 async function editsFile(userId: string, nodeId: string) {
   if (typeof nodeId !== "string" || !UUID.test(nodeId)) return false
   const a = await accessOne(userId, nodeId)
-  return a?.kind === "file" && atLeast(a.role, "editor")
+  return a?.kind === "file" && atLeast(writeRole(a), "editor")
 }
 
 // The version if the user can manage its file, with what the actions need.

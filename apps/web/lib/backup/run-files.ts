@@ -67,7 +67,7 @@ async function pool<T>(items: T[], n: number, work: (x: T) => Promise<void>) {
 // Every key Nimbus keeps that a backup must hold: file versions and registry layers
 // (the pull-through mirror's cache is left out; it can be fetched again).
 const keys = () => sql`(
-  select s3_key as key from file_versions
+  select s3_key as key from file_versions where s3_key not like 'lib:%'
   union select b.key from registry_blobs b where exists (
     select 1 from registry_repo_blobs rb
       join registry_repos r on r.id = rb.repo_id

@@ -15,7 +15,7 @@ import { isJunk, previewKind, VIDEO } from "../lib/file-rules.ts"
 import { nice } from "../lib/nice.ts"
 import { copyHeight, renditionKey, renditionsToMake } from "../lib/playback-rules.ts"
 import { enqueueTranscode, transcodeQueue } from "../lib/redis.ts"
-import { presignGet, putStream } from "../lib/s3.ts"
+import { mediaSrc, putStream } from "../lib/s3.ts"
 import { hwSetting, withHw } from "./hwaccel.ts"
 import { sql } from "./indexer.ts"
 
@@ -82,7 +82,7 @@ export async function transcode(nodeId: string) {
         where source_key = ${f.key} and status in ('done', 'skipped')`
     ).map((r) => r.height)
   )
-  const url = await presignGet(f.key, f.name, { expiresIn: 12 * 3600 })
+  const url = await mediaSrc(f.key, f.name, { expiresIn: 12 * 3600 })
   const info = await probe(url).catch(() => null)
   if (!info) {
     for (const q of [720, 480]) await mark(nodeId, f.key, q, "failed", null, null)

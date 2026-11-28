@@ -68,7 +68,7 @@ export type Shown = {
 
 // Can the viewer change this file: not view-only (a partner's or shared photo) and not a shortcut.
 // The server checks again on save.
-export const canEditItem = (i: Item | null | undefined) => !!i && i.role !== "viewer" && !i.shortcut
+export const canEditItem = (i: Item | null | undefined) => !!i && i.role !== "viewer" && !i.shortcut && !i.readOnly
 
 // pdf.js and the editor load only when someone edits a PDF.
 const PdfEditor = dynamic(() => import("@/components/pdf-editor").then((m) => m.PdfEditor), { ssr: false })

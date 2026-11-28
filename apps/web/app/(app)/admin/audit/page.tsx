@@ -123,6 +123,12 @@ function sentence(e: typeof auditEvents.$inferSelect, who: string) {
       return `marked ${d} as not a virus`
     case "quarantine_delete":
       return `deleted the infected file ${d} for good`
+    case "library_add":
+      return `added the library ${d}`
+    case "library_delete":
+      return `removed the library ${d} from Nimbus (the files on disk are untouched)`
+    case "library_offline_remove":
+      return `removed offline library files (${d})`
     case "quarantine_purge":
       return `deleted the infected file ${d}`
     case "secrets_unlock":

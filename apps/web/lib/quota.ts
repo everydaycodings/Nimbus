@@ -54,7 +54,8 @@ export async function getUsage(userId: string): Promise<Usage> {
       ))::text as used from (
         select distinct on (fv.s3_key) fv.size from file_versions fv
         join nodes n on n.id = fv.node_id
-        where n.owner_id = ${userId}
+        -- Library files live on the server's disk, not in anyone's storage.
+        where n.owner_id = ${userId} and n.library_id is null
       ) k`),
     db.execute<
       Record<"images" | "videos" | "docs" | "other" | "vault" | "s3", string>
@@ -81,7 +82,7 @@ export async function getUsage(userId: string): Promise<Usage> {
           when mime = 'application/pdf' or mime like 'text/%' then 'docs'
           else 'other' end as cat
         from nodes
-        where owner_id = ${userId} and kind = 'file'
+        where owner_id = ${userId} and kind = 'file' and library_id is null
           and (trashed_at is null or vault_id is not null)
       )
       select

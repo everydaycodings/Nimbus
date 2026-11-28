@@ -17,7 +17,7 @@ import { langName, speechLines } from "@/lib/services/transcripts"
 import { TEXT_SUBS, sidecarLabel, srtToVtt } from "@/lib/playback-rules"
 import { appUrl } from "@/lib/email"
 import { redis } from "@/lib/redis"
-import { getText, presignGet } from "@/lib/s3"
+import { getText, mediaSrc } from "@/lib/s3"
 import type { Me } from "@/lib/session"
 import { signToken } from "@/lib/upload-rules"
 
@@ -98,7 +98,7 @@ async function speechTrack(userId: string, id: string, versionId: string | null)
 export async function subtitleTracks(me: Me, id: string, v?: string | null) {
   const file = await openableFile(me.id, id, v)
   if (!file || previewKind(file.mime, file.name) !== "video") return null
-  const url = await presignGet(file.key, file.name, { expiresIn: 600 })
+  const url = await mediaSrc(file.key, file.name, { expiresIn: 600 })
   return [...(await sidecars(me, id, file.name)), ...(await embedded(me.id, id, url)), ...(await speechTrack(me.id, id, file.versionId))]
 }
 
@@ -126,7 +126,7 @@ export async function subtitleVtt(userId: string, id: string, track: string, v?:
     const cache = `subs:${file.key}:${ref}`
     const hit = await redis.get(cache).catch(() => null)
     if (hit) return hit
-    const url = await presignGet(file.key, file.name, { expiresIn: 600 })
+    const url = await mediaSrc(file.key, file.name, { expiresIn: 600 })
     try {
       const { stdout } = await run(
         "ffmpeg",

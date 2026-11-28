@@ -26,7 +26,7 @@ import { nearestPlace } from "@nimbus/shared/photo-meta"
 import { nice } from "../lib/nice.ts"
 import { previewKey } from "../lib/playback-rules.ts"
 import { rawTags } from "../lib/raw-preview.ts"
-import { presignGet, putObject } from "../lib/s3.ts"
+import { mediaSrc, putObject } from "../lib/s3.ts"
 import { MAX_BODY, sourceOf } from "../lib/extract.ts"
 import { ocrGroups, smartRules } from "@nimbus/shared/smart-groups"
 import { saveThumb } from "../lib/thumb-store.ts"
@@ -75,7 +75,7 @@ async function deriveRow(f: Row) {
   if (!thumb && !index) return
   // A video's frame is read from a URL; nothing is downloaded.
   if (thumb && kind === "video") {
-    const frame = await videoFrame(await presignGet(f.key, f.name, { expiresIn: 3600 }))
+    const frame = await videoFrame(await mediaSrc(f.key, f.name, { expiresIn: 3600 }))
     await saveThumb(sql, f.key, frame && (await serverThumb(frame, "image")))
     if (!index) return
   }

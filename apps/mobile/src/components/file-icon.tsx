@@ -16,13 +16,14 @@ import {
   FileVideo,
   FileZip,
   Folder,
+  HardDrives,
   UsersThree,
 } from "phosphor-react-native"
 
 import { c } from "@/lib/theme"
 import type { WithSystem } from "@/lib/system-folders"
 
-const SYSTEM_ICON: Record<SystemKind, typeof File> = { camera: Camera, phone_backup: DeviceMobile, partner: UsersThree, documents: FileText }
+const SYSTEM_ICON: Record<SystemKind, typeof File> = { camera: Camera, phone_backup: DeviceMobile, partner: UsersThree, documents: FileText, library: HardDrives }
 
 // The web's fileType(): same icons and hues, so a file looks the same on both.
 export const FILE_TYPES: Record<TypeKey, { label: string; icon: typeof File; color: string }> = {

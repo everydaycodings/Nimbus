@@ -4,7 +4,7 @@ import "server-only"
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 
-import { accessOne, atLeast, type Access } from "@/lib/access"
+import { accessOne, atLeast, writeRole, type Access } from "@/lib/access"
 import { db } from "@/lib/db"
 import { fileVersions, nodes, s3Buckets } from "@/lib/db/schema"
 import { trashNodes } from "@/lib/tree"
@@ -44,7 +44,7 @@ export async function bucketFor(who: Who, name: string): Promise<Bucket> {
   if (!mayReach(who, b.id)) throw new S3Error("AccessDenied", "This access key can't use that bucket.")
   const a = await accessOne(who.userId, b.nodeId)
   if (!a || a.kind !== "folder" || a.trashed) throw noBucket()
-  return { ...b, ownerId: a.ownerId, role: a.role, perms: who.perms, prefix: who.prefix }
+  return { ...b, ownerId: a.ownerId, role: writeRole(a), perms: who.perms, prefix: who.prefix }
 }
 
 // Throws unless the key has `perm` here (changing things also needs at least an

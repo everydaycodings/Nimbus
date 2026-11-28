@@ -24,6 +24,7 @@ import {
   SCAN_QUEUE,
   ML_KEY,
   JOBS_QUEUE,
+  LIBRARY_QUEUE,
   enqueue,
   redis,
   scheduleHealth,
@@ -41,6 +42,7 @@ import { fetchLang } from "../lib/extract.ts"
 import { docsStatus, docsSweep } from "./documents.ts"
 import { sql as indexSql, status, sweep } from "./indexer.ts"
 import { faceCluster, mlSweep, mlStatus } from "./ml.ts"
+import { library, watchLibraries } from "./library.ts"
 import { scan, scanMisses } from "./scan.ts"
 import { transcode, transcodeMisses } from "./transcode.ts"
 
@@ -336,6 +338,22 @@ const scans = new Worker(SCAN_QUEUE, (job) => scan(job.data), {
 scans.on("failed", (job, e) =>
   console.error(`${new Date().toISOString()} scan ${job?.id} failed: ${e.message}`)
 )
+
+// External libraries: scans walk a folder in 500-path batches, one job at a time (a big library is slow disk work).
+// The live watcher runs only here, in the worker that takes this queue.
+const libraries = new Worker(LIBRARY_QUEUE, (job) => library(job.name, job.data), {
+  connection: workerConnection(),
+  concurrency: 1,
+  lockDuration: 10 * 60_000,
+})
+libraries.on("failed", (job, e) =>
+  console.error(`${new Date().toISOString()} library ${job?.name} failed: ${e.message}`)
+)
+if (takes(queues, LIBRARY_QUEUE)) {
+  const watch = () => watchLibraries().catch((e: Error) => console.error(`library watch: ${e.message}`))
+  await watch()
+  setInterval(watch, 60_000).unref()
+}
 
 // A sweep longer than a minute (a long video read for text) meets the next one, which
 // returns at once: waiting would fill the job slots and stall the AI lane and other jobs.

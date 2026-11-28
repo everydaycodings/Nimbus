@@ -107,12 +107,24 @@ export const nodes = pgTable(
     trashedAt: timestamp("trashed_at", { withTimezone: true }),
     // Folders the app makes itself: "camera" | "phone_backup" | "partner" | "documents". Null for the rest.
     systemKind: text("system_kind"),
+    // External library (P4): set on the library's folder and everything inside. Read-only; the scanner
+    // (lib/libraries.ts) keeps these rows in step with the disk. libSeen is the scan generation that last saw it;
+    // offlineAt is set when a scan no longer finds it.
+    libraryId: uuid("library_id").references((): AnyPgColumn => libraries.id, { onDelete: "cascade" }),
+    libSeen: integer("lib_seen"),
+    offlineAt: timestamp("offline_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    index("nodes_library_id_idx")
+      .on(t.libraryId)
+      .where(sql`${t.libraryId} is not null`),
+    index("nodes_offline_at_idx")
+      .on(t.offlineAt)
+      .where(sql`${t.offlineAt} is not null`),
     index("nodes_owner_parent_idx").on(t.ownerId, t.parentId),
     index("nodes_parent_id_idx").on(t.parentId),
     index("nodes_vault_id_idx").on(t.vaultId),
@@ -146,6 +158,25 @@ export const nodes = pgTable(
     check("nodes_name_not_blank", sql`length(trim(${t.name})) > 0`),
   ]
 )
+
+// An external library: a folder on the server's disk (under LIBRARIES_ROOT) shown read-only in its owner's
+// Files and Photos. `dir` is the folder's name under LIBRARIES_ROOT. scanGen counts scans; progress and errors
+// are what Admin → Storage → Libraries shows.
+export const libraries = pgTable("libraries", {
+  id: id(),
+  name: text("name").notNull(),
+  dir: text("dir").notNull(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  rootNodeId: uuid("root_node_id"),
+  albumPerFolder: boolean("album_per_folder").notNull().default(false),
+  scanGen: integer("scan_gen").notNull().default(0),
+  lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
+  progress: jsonb("progress").$type<{ state: "idle" | "scanning"; seen: number; total: number | null; at: number } | null>(),
+  errors: jsonb("errors").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  createdAt: createdAt(),
+})
 
 // Every upload of a file. The newest row is the current version, which nodes
 // mirrors in s3_key/size/mime. Restore copies an old row to the top, so two rows
@@ -220,6 +251,8 @@ export const fileVersions = pgTable(
     scanState: text("scan_state").$type<"clean" | "infected" | "unscannable" | "too_big" | "skipped">(),
     scanVirus: text("scan_virus"),
     scannedAt: timestamp("scanned_at", { withTimezone: true }),
+    // Library files: the disk file's modified time (ms since the epoch), to see when it changed.
+    srcMtime: bigint("src_mtime", { mode: "number" }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1600,12 +1633,19 @@ export const albums = pgTable(
     coverNodeId: uuid("cover_node_id").references(() => nodes.id, {
       onDelete: "set null",
     }),
+    // Library "album per folder": the library folder this album mirrors.
+    sourceFolderId: uuid("source_folder_id").references((): AnyPgColumn => nodes.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("albums_owner_idx").on(t.ownerId)]
+  (t) => [
+    index("albums_owner_idx").on(t.ownerId),
+    index("albums_source_folder_idx")
+      .on(t.sourceFolderId)
+      .where(sql`${t.sourceFolderId} is not null`),
+  ]
 )
 
 export const albumItems = pgTable(

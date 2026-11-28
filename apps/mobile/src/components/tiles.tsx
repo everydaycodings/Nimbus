@@ -248,11 +248,11 @@ function ListRowImpl(p: TileProps) {
             {hasThumb(item) ? <Thumb item={item} style={{ width: 40, height: 40 }} /> : <FileIcon item={item} size={28} />}
           </View>
           <View style={{ flex: 1, minWidth: 0, paddingVertical: 8, gap: 2 }}>
-            <Text variant="label" numberOfLines={1} ellipsizeMode="middle">
+            <Text variant="label" numberOfLines={1} ellipsizeMode="middle" color={item.offline ? c.mutedForeground : undefined}>
               {item.name}
             </Text>
             {item.system && <SystemTag kind={item.system} />}
-            <Meta item={item} tags={tags} text={dim ? "Not available offline" : metaText(item)} pinned={pinned} pending={pending} />
+            <Meta item={item} tags={tags} text={item.offline ? "Offline" : dim ? "Not available offline" : metaText(item)} pinned={pinned} pending={pending} />
             {places ? <Places hit={places} q={p.q!} onPlace={p.onPlace!} /> : match ? <MatchTag match={match} /> : snippet ? <Snippet text={snippet} prefix={inComment ? "In a comment: " : undefined} /> : null}
           </View>
           {!selecting && <MenuButton item={item} onMenu={p.onMenu} />}

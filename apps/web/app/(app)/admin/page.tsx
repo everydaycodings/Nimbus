@@ -87,6 +87,7 @@ export default async function OverviewPage() {
     db.execute<{ bytes: string }>(sql`
         select coalesce(sum(size), 0)::text as bytes from (
           select distinct on (fv.s3_key) fv.size from file_versions fv
+          join nodes n on n.id = fv.node_id where n.library_id is null
         ) k`),
     db
       .select({ links: count() })

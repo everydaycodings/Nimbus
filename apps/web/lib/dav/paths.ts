@@ -7,7 +7,7 @@ import "server-only"
 
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm"
 
-import { accessOne, type Access } from "@/lib/access"
+import { accessOne, writeRole, type Access } from "@/lib/access"
 import { db } from "@/lib/db"
 import { nodes, shares, user } from "@/lib/db/schema"
 
@@ -28,6 +28,7 @@ const cols = {
   currentVersionId: nodes.currentVersionId,
   createdAt: nodes.createdAt,
   updatedAt: nodes.updatedAt,
+  libraryId: nodes.libraryId,
 }
 
 export type Row = {
@@ -42,6 +43,8 @@ export type Row = {
   currentVersionId: string | null
   createdAt: Date
   updatedAt: Date
+  // Set for files in an external library, which only ever read (so the owner counts as a viewer here).
+  libraryId: string | null
 }
 
 export type Place =
@@ -130,9 +133,9 @@ async function sharedWithMe(me: string) {
 
 // The role comes from the shares, never from where the path went through.
 async function withRole(me: string, node: Row): Promise<Place | null> {
-  if (node.ownerId === me) return { kind: "node", node, role: "owner" }
+  if (node.ownerId === me) return { kind: "node", node, role: node.libraryId ? "viewer" : "owner" }
   const a = await accessOne(me, node.id)
-  return a ? { kind: "node", node, role: a.role } : null
+  return a ? { kind: "node", node, role: writeRole(a) } : null
 }
 
 export async function list(me: string, place: Place): Promise<Child[]> {
@@ -140,7 +143,7 @@ export async function list(me: string, place: Place): Promise<Child[]> {
     const mine = await children(me, null)
     const real = mine.some((r) => r.name.toLowerCase() === SHARED.toLowerCase())
     return [
-      ...mine.map((node) => ({ name: node.name, place: { kind: "node", node, role: "owner" } as Place })),
+      ...mine.map((node) => ({ name: node.name, place: { kind: "node", node, role: node.libraryId ? "viewer" : "owner" } as Place })),
       { name: real ? SHARED_ALT : SHARED, place: { kind: "shared" } },
     ]
   }
@@ -186,7 +189,7 @@ async function step(me: string, at: Place, name: string): Promise<Place | null> 
   const lower = name.toLowerCase()
   if (at.kind === "root") {
     const real = await child(me, null, name)
-    if (real) return { kind: "node", node: real, role: "owner" }
+    if (real) return { kind: "node", node: real, role: real.libraryId ? "viewer" : "owner" }
     if (lower === SHARED.toLowerCase() || lower === SHARED_ALT.toLowerCase())
       return { kind: "shared" }
     return null

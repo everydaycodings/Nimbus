@@ -23,7 +23,13 @@ export type NodeAccess = {
   ownerId: string
   kind: "file" | "folder"
   trashed: boolean
+  // In an external library: nothing about the item or its folder changes through Nimbus (renaming, moving, trashing,
+  // uploads, new versions, edits). Sharing, tags, stars, albums, comments and downloads work as for any file.
+  readOnly: boolean
 }
+
+// What an action that changes the item may rely on: a library item only ever reads, so its owner counts as a viewer.
+export const writeRole = (a: Pick<NodeAccess, "role" | "readOnly">): Access => (a.readOnly ? "viewer" : a.role)
 
 // One recursive walk up from every id. Vault items are never shared. A photo is also
 // viewable (never more) by someone an album it is in is shared with, and by a partner of its
@@ -37,6 +43,7 @@ export async function accessTo(userId: string, rawIds: string[]) {
     owner_id: string
     kind: "file" | "folder"
     trashed: boolean
+    read_only: boolean
     rank: number
   }>(sql`
     with recursive up as (
@@ -46,6 +53,7 @@ export async function accessTo(userId: string, rawIds: string[]) {
       select up.node, n.id, n.parent_id from nodes n join up on n.id = up.parent_id
     )
     select n.id as node, n.owner_id, n.kind, n.trashed_at is not null as trashed,
+      n.library_id is not null as read_only,
       greatest(
         coalesce((select max(case s.role when 'editor' then 2 else 1 end)
           from up join shares s on s.node_id = up.id and s.grantee_id = ${userId}
@@ -78,6 +86,7 @@ export async function accessTo(userId: string, rawIds: string[]) {
         ownerId: r.owner_id,
         kind: r.kind,
         trashed: r.trashed,
+        readOnly: r.read_only,
       })
   }
   return out
@@ -100,7 +109,7 @@ export async function ownerIfAll(
   let owner: string | null = null
   for (const id of ids) {
     const a = got.get(id)
-    if (!a || !atLeast(a.role, min) || (a.trashed && !trashed)) return null
+    if (!a || !atLeast(a.role, min) || (a.trashed && !trashed) || (a.readOnly && min !== "viewer")) return null
     if (owner && owner !== a.ownerId) return null
     owner = a.ownerId
   }
@@ -113,7 +122,7 @@ export async function folderOwner(userId: string, folderId: string | null) {
   if (folderId === null) return userId
   if (typeof folderId !== "string") return null
   const a = await accessOne(userId, folderId)
-  return a && a.kind === "folder" && !a.trashed && atLeast(a.role, "editor")
+  return a && a.kind === "folder" && !a.trashed && !a.readOnly && atLeast(a.role, "editor")
     ? a.ownerId
     : null
 }

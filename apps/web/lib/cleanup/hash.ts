@@ -7,7 +7,8 @@ import { createHash } from "node:crypto"
 import { sql } from "drizzle-orm"
 
 import { db } from "@/lib/db"
-import { getStream } from "@/lib/s3"
+import { isLibKey } from "@/lib/library-rules"
+import { getStream, sha256Lib } from "@/lib/s3"
 
 // Current versions of files in the open (not in a Vault) that still lack a hash.
 const MISSING = sql`n.kind = 'file' and n.vault_id is null and v.enc_key is null and v.sha256 is null and n.size > 0`
@@ -31,8 +32,12 @@ export async function backfillHashes() {
       const h = createHash("sha256")
       let sum: string
       try {
-        for await (const c of (await getStream(r.key)) as unknown as AsyncIterable<Uint8Array>) h.update(c)
-        sum = h.digest("hex")
+        // A library file is hashed by a nice'd sha256sum, not on this thread.
+        if (isLibKey(r.key)) sum = await sha256Lib(r.key)
+        else {
+          for await (const c of (await getStream(r.key)) as unknown as AsyncIterable<Uint8Array>) h.update(c)
+          sum = h.digest("hex")
+        }
       } catch (e) {
         if ((e as { name?: string }).name !== "NoSuchKey") throw e
         // The object is gone: a value no other file shares, so it's never picked again or grouped.

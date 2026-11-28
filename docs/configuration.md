@@ -27,6 +27,8 @@ In production, `docker-compose.yml` sets some variables itself, from `DOMAIN` an
 | `REDIS_URL` | `redis://redis:6379/0` (the backup worker: `redis://127.0.0.1:6340/0`) |
 | `CACHE_URL` | `redis://redis:6379/1` (the backup worker: `redis://127.0.0.1:6340/1`) |
 | `ML_URL` | `http://ml:8000` |
+| `LIBRARIES_ROOT` | `/libraries` |
+| `APP_INTERNAL_URL` | `http://app:3000` |
 | `WEBDAV_APP_URL`, `S3API_APP_URL`, `REGISTRY_APP_URL`, `SSH_TERMINAL_APP_URL`, `REGISTRY_BUILD_APP_URL` | `http://app:3000` |
 | `DATABASE_URL` (backup worker only) | `${HOST_DATABASE_URL}` |
 
@@ -165,6 +167,8 @@ The `ml` profile. Turn the features on in **Admin → System → AI**; models do
 |---|---|---|---|
 | `ML_TOKEN` | With `ml` | | Shared secret between the app and nimbus-ml. Generate with `openssl rand -hex 24`. `setup.sh` fills it. |
 | `ML_URL` | No | `http://ml:8000` (compose) | Where the app reaches nimbus-ml. It wins over the URL saved in **Admin → System → AI**. |
+| `LIBRARIES_ROOT` | No | `/libraries` | The folder whose sub-folders are [libraries](libraries.md). Set it for the app and the worker. |
+| `APP_INTERNAL_URL` | No | `BETTER_AUTH_URL` | An address the AI service can use to reach this app, for library files. Compose sets `http://app:3000`. |
 | `NIMBUS_ML_MEMORY` | No | `3g` | Memory limit of the ml container. 3g fits the default models; use 4g or more for the multilingual photo search model (it needs about 2.5 GB). |
 
 ## WebDAV

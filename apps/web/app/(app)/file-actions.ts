@@ -4,6 +4,7 @@ import { refresh } from "next/cache"
 
 import { listActivity } from "@/lib/activity"
 import { type TagColor } from "@/lib/db/schema"
+import { copyOut } from "@/lib/libraries"
 import * as pr from "@/lib/services/point-restore"
 import * as svc from "@/lib/services/files"
 import { requireMember } from "@/lib/session"
@@ -154,6 +155,13 @@ export async function restoreTag(snap: svc.TagSnapshot): Promise<Result> {
 // "Add shortcut to My files" for something shared with you.
 export async function addShortcut(nodeId: string): Promise<Result> {
   const r = await svc.addShortcut(await requireMember(), nodeId)
+  if (!r.error) refresh()
+  return r
+}
+
+// "Copy to My files" for library files.
+export async function copyToMyFiles(ids: string[]): Promise<Result> {
+  const r = await copyOut(await requireMember(), ids)
   if (!r.error) refresh()
   return r
 }

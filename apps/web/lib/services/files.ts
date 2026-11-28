@@ -148,6 +148,8 @@ export async function listFolders(me: Me, parentId: string | null) {
         eq(nodes.kind, "folder"),
         isNull(nodes.trashedAt),
         isNull(nodes.vaultId),
+        // Libraries are read-only, so nothing moves into them.
+        isNull(nodes.libraryId),
         parentId ? eq(nodes.parentId, parentId) : isNull(nodes.parentId)
       )
     )

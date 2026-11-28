@@ -37,6 +37,7 @@ export function Finder({
   minMb,
   indexing,
   hasSimilar,
+  hasLibrary,
   now,
 }: {
   tab: Tab
@@ -46,6 +47,7 @@ export function Finder({
   minMb: number
   indexing: number
   hasSimilar: boolean
+  hasLibrary: boolean
   now: number
 }) {
   const router = useRouter()
@@ -94,7 +96,7 @@ export function Finder({
   return (
     <div className="flex flex-col gap-5">
       <nav role="tablist" aria-label="Clean up sections" className="flex w-fit max-w-full overflow-x-auto rounded-lg bg-muted p-[3px]">
-        {TABS.filter(([t]) => t !== "similar" || hasSimilar).map(([t, text]) => (
+        {TABS.filter(([t]) => (t !== "similar" || hasSimilar) && (t !== "library" || hasLibrary)).map(([t, text]) => (
           <Link
             key={t}
             href={href(t)}
@@ -197,6 +199,7 @@ const EMPTY: Record<Tab, string> = {
   similar: "No similar photos found.",
   largest: "No files this big. Pick a smaller size to see more.",
   unopened: "Nothing here. Every file was opened or added recently.",
+  library: "None of your uploads is also in a library.",
 }
 
 function Filter({ id, label, value, to, children }: { id: string; label: string; value: number; to: (v: string) => string; children: React.ReactNode }) {

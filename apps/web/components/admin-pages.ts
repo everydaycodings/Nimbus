@@ -1,5 +1,6 @@
 import {
   ArchiveIcon,
+  BooksIcon,
   ChartBarIcon,
   ClockCounterClockwiseIcon,
   CubeIcon,
@@ -80,6 +81,7 @@ export const ADMIN_GROUPS: { title: string; pages: AdminPage[] }[] = [
       },
       { href: "/admin/storage/trash", label: "Trash", icon: TrashIcon },
       { href: "/admin/storage/quarantine", label: "Quarantine", icon: ShieldWarningIcon },
+      { href: "/admin/storage/libraries", label: "Libraries", icon: BooksIcon },
     ],
   },
   {
@@ -139,6 +141,18 @@ export const ADMIN_SETTINGS: {
   href: string
   keywords: string
 }[] = [
+  {
+    id: "libraries",
+    label: "Libraries (folders on the server's disk)",
+    href: "/admin/storage/libraries",
+    keywords: "external library photos nas mount read-only scan offline album per folder",
+  },
+  {
+    id: "libraries-add",
+    label: "Add a library",
+    href: "/admin/storage/libraries",
+    keywords: "external library folder mount owner scan now remove offline",
+  },
   {
     id: "av-enabled",
     label: "Scan files for viruses",
