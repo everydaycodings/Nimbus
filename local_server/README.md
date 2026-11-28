@@ -154,3 +154,5 @@ ponytail: tusd needs a long-running server, so resumable uploads only work where
 Set `LIBRARIES_ROOT=/some/folder` in `apps/web/.env.local` (app and worker), with one subfolder per library, then add it in
 `/admin/storage/libraries`. Use a folder that nothing else writes into, including its parent: `next dev` ends up
 watching it, and a busy neighbour (for example a log file written on every request) makes every page reload in a loop.
+It can reach two levels up: keep `next dev`'s own log out of the folder above the library root's parent too (or in a
+subfolder of it), or the log's writes reload the pages.

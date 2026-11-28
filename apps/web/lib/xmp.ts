@@ -16,10 +16,12 @@ export type XmpMeta = {
 // No NUL: Postgres text refuses it.
 const list = (v: unknown) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]).map((x) => String(x).replace(/\0/g, "").trim()).filter(Boolean)
 
-// exiftool -j -n output for one .xmp file. Dates are wall-clock times with an optional "+05:30" (kept as if UTC, like EXIF).
+// exiftool -j -n output for one .xmp file. The capture date: exif:DateTimeOriginal, else photoshop:DateCreated (Lightroom,
+// Bridge), else xmp:CreateDate.
+// Dates are wall-clock times with an optional "+05:30" (kept as if UTC, like EXIF).
 export function parseXmp(json: string): XmpMeta {
   const m = (JSON.parse(json)[0] ?? {}) as Record<string, unknown>
-  const d = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|[+-]\d\d:?\d\d)?/.exec(String(m.DateTimeOriginal ?? m.CreateDate ?? ""))
+  const d = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|[+-]\d\d:?\d\d)?/.exec(String(m.DateTimeOriginal ?? m.DateCreated ?? m.CreateDate ?? ""))
   const taken = d && Number(d[1]) >= 1970 ? new Date(Date.UTC(+d[1], +d[2] - 1, +d[3], +d[4], +d[5], +d[6])) : null
   const lat = Number(m.GPSLatitude)
   const lng = Number(m.GPSLongitude)
@@ -44,6 +46,6 @@ export function parseXmp(json: string): XmpMeta {
 }
 
 export async function readXmp(file: string) {
-  const out = await exiftool(["-j", "-n", "-m", "-DateTimeOriginal", "-CreateDate", "-GPSLatitude", "-GPSLongitude", "-Rating", "-Subject", "-HierarchicalSubject", "-Description", "-Title", file])
+  const out = await exiftool(["-j", "-n", "-m", "-DateTimeOriginal", "-DateCreated", "-CreateDate", "-GPSLatitude", "-GPSLongitude", "-Rating", "-Subject", "-HierarchicalSubject", "-Description", "-Title", file])
   return parseXmp(out.toString())
 }

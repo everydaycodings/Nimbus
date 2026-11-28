@@ -40,3 +40,9 @@ test("drops NUL characters Postgres would refuse", () => {
   assert.deepEqual(r.keywords, ["Ab"])
   assert.equal(r.description, "xy")
 })
+
+test("takes Lightroom's photoshop:DateCreated when there is no DateTimeOriginal", () => {
+  const r = parseXmp(JSON.stringify([{ DateCreated: "2019:08:15 18:45:00+02:00", CreateDate: "2020:01:01 00:00:00" }]))
+  assert.equal(r.taken?.toISOString(), "2019-08-15T18:45:00.000Z")
+  assert.equal(r.offset, 120)
+})
