@@ -3,7 +3,7 @@
     "name": "Nimbus",
     "slug": "nimbus",
     "scheme": "nimbus",
-    "version": "0.2.17",
+    "version": "0.2.18",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -54,7 +54,7 @@
           ]
         }
       ],
-      "versionCode": 17
+      "versionCode": 18
     },
     "plugins": [
       "expo-router",
