@@ -14,9 +14,18 @@ export const answer = (out: Buffer) => (out.subarray(-READY.length).equals(READY
 let child: ChildProcess | null = null
 let queue: Promise<unknown> = Promise.resolve()
 
+// Errors are handled per request (exit/error below); these keep a missing or dead exiftool (ENOENT, EPIPE on
+// stdin) from becoming an unhandled 'error' event, which would take the whole worker down.
+function start() {
+  const p = spawn(...nice("exiftool", ["-stay_open", "True", "-@", "-"]), { stdio: ["pipe", "pipe", "ignore"] })
+  p.on("error", () => {})
+  p.stdin!.on("error", () => {})
+  return p
+}
+
 function ask(args: string[]) {
   return new Promise<Buffer>((resolve, reject) => {
-    const p = (child ??= spawn(...nice("exiftool", ["-stay_open", "True", "-@", "-"]), { stdio: ["pipe", "pipe", "ignore"] }))
+    const p = (child ??= start())
     let out = Buffer.alloc(0)
     const done = (e?: Error, r?: Buffer) => {
       clearTimeout(timer)

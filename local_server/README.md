@@ -148,3 +148,9 @@ docker compose down -v   # wipes the database, files and redis
 
 ponytail: tusd needs a long-running server, so resumable uploads only work where it runs
 (Docker deploys). Vercel deploys need a hosted tusd or a fallback to plain uploads.
+
+## External libraries in dev
+
+Set `LIBRARIES_ROOT=/some/folder` in `apps/web/.env.local` (app and worker), with one subfolder per library, then add it in
+`/admin/storage/libraries`. Use a folder that nothing else writes into, including its parent: `next dev` ends up
+watching it, and a busy neighbour (for example a log file written on every request) makes every page reload in a loop.

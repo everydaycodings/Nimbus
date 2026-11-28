@@ -27,7 +27,7 @@ export default async function LibrariesPage() {
       <LibrariesView
         initial={libraries}
         folders={folders}
-        owners={owners.map((o) => ({ id: o.id, label: o.name || o.email }))}
+        owners={owners.map((o) => ({ id: o.id, label: o.name ? `${o.name} · ${o.email}` : o.email }))}
         root={librariesRoot()}
       />
     </AdminPage>

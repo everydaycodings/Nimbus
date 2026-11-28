@@ -64,7 +64,7 @@ export async function listLibraries(): Promise<LibraryRow[]> {
       from nodes n where n.library_id = l.id) s on true
     order by l.created_at`)
   return Promise.all(
-    rows.map(async ({ last, ...r }) => ({ ...r, lastScanAt: last?.toISOString() ?? null, problem: await folderProblem(r.dir) }))
+    rows.map(async ({ last, ...r }) => ({ ...r, lastScanAt: last ? new Date(last).toISOString() : null, problem: await folderProblem(r.dir) }))
   )
 }
 
