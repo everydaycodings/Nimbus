@@ -57,7 +57,7 @@ test("scanStream: with clamd down the bucket stream is never opened; a failed sc
   process.env.CLAMD_HOST = "127.0.0.1"
   process.env.CLAMD_PORT = String(port)
   let opened = false
-  await assert.rejects(scanStream(async () => ((opened = true), [])))
+  await assert.rejects(scanStream(async () => ((opened = true), (async function* () {})())))
   assert.equal(opened, false)
   // clamd hangs up after the command: the body opened for it is destroyed.
   const rude = createServer((s) => s.once("data", () => s.destroy()))
