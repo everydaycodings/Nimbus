@@ -388,7 +388,7 @@ export function DetailsSheet({
               takenAt={photo.takenAt}
               tzOffset={photo.tzOffset}
               onClose={() => setEditing(null)}
-              onSave={(v) => savePhoto(v, { takenAt: v.takenAt, ...(v.tzOffset !== undefined && { tzOffset: v.tzOffset }), dateSource: "user" })}
+              onSave={(v) => savePhoto(v, { takenAt: v.takenAt, tzOffset: v.tzOffset, dateSource: "user" })}
             />
             <LocationDialog
               open={editing === "location"}

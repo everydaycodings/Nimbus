@@ -29,9 +29,12 @@ export async function applyMeta(sql: postgres.Sql, versionId: string, meta: Phot
     <= array_position(${DATE_RANKS}::text[], ${source}::text)`
   const gps = meta.lat != null && meta.lng != null
   const rating = meta.rating != null && meta.rating >= 1 && meta.rating <= 5 ? meta.rating : null
+  // Postgres text can't hold NUL. The first source to give a description keeps it, unless the user edited (or cleared) it.
+  const description = meta.description?.replace(/\0/g, "").trim() || null
+  const mayDesc = sql`${description}::text is not null and description is null and description_source is distinct from 'user'`
   await sql`update file_versions set
     taken_at = case when ${taken}::timestamptz is not null and ${mayDate} then ${taken}::timestamptz else taken_at end,
-    tz_offset = case when ${taken}::timestamptz is not null and ${mayDate} then ${meta.tzOffset ?? null}::int else tz_offset end,
+    tz_offset = case when ${taken}::timestamptz is not null and ${mayDate} then coalesce(${meta.tzOffset ?? null}::int, tz_offset) else tz_offset end,
     date_source = case when ${taken}::timestamptz is not null and ${mayDate} then ${source} else date_source end,
     lat = case when ${gps} and ${may("gps_source")} then ${meta.lat ?? null}::double precision else lat end,
     lng = case when ${gps} and ${may("gps_source")} then ${meta.lng ?? null}::double precision else lng end,
@@ -39,6 +42,7 @@ export async function applyMeta(sql: postgres.Sql, versionId: string, meta: Phot
     gps_source = case when ${gps} and ${may("gps_source")} then ${source} else gps_source end,
     rating = case when ${rating}::int is not null and ${may("rating_source")} then ${rating}::smallint else rating end,
     rating_source = case when ${rating}::int is not null and ${may("rating_source")} then ${source} else rating_source end,
-    description = coalesce(description, ${meta.description ?? null})
+    description = case when ${mayDesc} then ${description}::text else description end,
+    description_source = case when ${mayDesc} then ${source} else description_source end
     where id = ${versionId}`
 }

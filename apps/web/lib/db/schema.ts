@@ -253,6 +253,8 @@ export const fileVersions = pgTable(
     dateSource: text("date_source"),
     gpsSource: text("gps_source"),
     ratingSource: text("rating_source"),
+    // Who set the description: "user" once edited (a clear stays cleared), else the first source that filled it.
+    descriptionSource: text("description_source"),
     xmpChecked: boolean("xmp_checked").notNull().default(false),
     placeId: integer("place_id"),
     // Phase P3: the Apple ContentIdentifier ('' = looked, none; null = not looked yet), a burst id, the length of a
@@ -293,6 +295,13 @@ export const fileVersions = pgTable(
     index("file_versions_infected_idx")
       .on(t.scannedAt)
       .where(sql`${t.scanState} = 'infected'`),
+    // The worker's .xmp and place-name sweeps, newest first over only what is left to do.
+    index("file_versions_xmp_todo_idx")
+      .on(t.createdAt.desc())
+      .where(sql`${t.xmpChecked} = false`),
+    index("file_versions_geocode_todo_idx")
+      .on(t.createdAt.desc())
+      .where(sql`${t.placeId} is null and ${t.lat} is not null`),
   ]
 )
 

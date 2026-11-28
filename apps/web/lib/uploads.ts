@@ -225,7 +225,8 @@ export async function addVersion(
     gps_source = case when p.gps_source = 'user' then 'user' else v.gps_source end,
     rating = case when p.rating_source = 'user' then p.rating else v.rating end,
     rating_source = case when p.rating_source = 'user' then 'user' else v.rating_source end,
-    description = coalesce(v.description, p.description)
+    description = case when p.description_source = 'user' then p.description else coalesce(v.description, p.description) end,
+    description_source = case when p.description_source = 'user' then 'user' else coalesce(v.description_source, p.description_source) end
     from (select * from file_versions where node_id = ${nodeId} and id <> ${row.id} order by number desc limit 1) p
     where v.id = ${row.id}`)
   // Vault files are encrypted, so there is nothing to scan.

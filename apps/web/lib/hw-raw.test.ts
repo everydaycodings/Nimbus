@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { hasEncoder, videoArgs } from "./convert/rules.ts"
-import { answer, parseMeta } from "./exiftool.ts"
+import { answer, collector, isJpeg, parseMeta } from "./exiftool.ts"
 import { isRaw, MEDIA_NAME_RE } from "./file-rules.ts"
 import { parseQueues, takes } from "./worker-queues.ts"
 
@@ -37,6 +37,15 @@ test("exiftool answers end at the ready line", () => {
   assert.equal(answer(Buffer.from("abc\n{ready}\n"))?.toString(), "abc\n")
   const jpg = Buffer.from([0xff, 0xd8, 0x7b, 0xff, 0xd9])
   assert.deepEqual(answer(Buffer.concat([jpg, Buffer.from("{ready}\n")])), jpg)
+})
+
+test("exiftool collector finds the ready line split across chunks", () => {
+  const push = collector()
+  for (const c of ["abc", "def\n{re", "ady"]) assert.equal(push(Buffer.from(c)), null)
+  assert.equal(push(Buffer.from("}\n"))?.toString(), "abcdef\n")
+  const one = collector()
+  assert.equal(one(Buffer.from("x{ready}\n"))?.toString(), "x")
+  assert.ok(isJpeg(Buffer.from([0xff, 0xd8, 0xff])) && !isJpeg(Buffer.from("abc")) && !isJpeg(null))
 })
 
 test("exiftool metadata becomes a date, GPS and an upright size", () => {

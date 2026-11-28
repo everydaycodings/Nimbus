@@ -9,12 +9,14 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { PhotoItem } from "@nimbus/shared/api"
 
-// The members of the stack being viewed, under the photo: tap one to see it, make it the cover, or take the stack apart.
+// The members of the stack being viewed, under the photo: tap one to see it, make it the cover, or take the stack apart
+// (only in my own stacks; a partner's is look-only).
 export function StackStrip({
   items,
   cover,
   shownId,
   busy,
+  mine = true,
   onShow,
   onCover,
   onUnstack,
@@ -23,6 +25,7 @@ export function StackStrip({
   cover: string | null
   shownId: string
   busy: boolean
+  mine?: boolean
   onShow: (id: string) => void
   onCover: () => void
   onUnstack: () => void
@@ -50,14 +53,16 @@ export function StackStrip({
           </li>
         ))}
       </ul>
-      <div className="flex shrink-0 gap-1">
-        <Button variant="outline" size="sm" disabled={busy || shownId === cover} onClick={onCover}>
-          Make cover
-        </Button>
-        <Button variant="outline" size="sm" disabled={busy} onClick={onUnstack}>
-          Unstack
-        </Button>
-      </div>
+      {mine && (
+        <div className="flex shrink-0 gap-1">
+          <Button variant="outline" size="sm" disabled={busy || shownId === cover} onClick={onCover}>
+            Make cover
+          </Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={onUnstack}>
+            Unstack
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

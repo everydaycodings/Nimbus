@@ -50,11 +50,19 @@ function rowAt(layout: { offset: number }[], y: number) {
 // A strip along the right edge: drag it to jump through the library, with the month you are at. With the
 // server's month counts the handle is spread by photos per month, so it works before every page has loaded:
 // a month not loaded yet scrolls to the end of what is, and lands on the month once its page arrives.
-function FastScroller({ height, total, scrollY, rows, layout, months, onJump }: { height: number; total: number; scrollY: { value: number }; rows: ListRow[]; layout: { offset: number }[]; months: MonthCount[]; onJump: (y: number) => void }) {
+// The wait for a month gives up when the user drags the list (`cancel` changes), a page fails, or after 30 pages.
+function FastScroller({ height, total, scrollY, rows, layout, months, cancel, failed, onJump }: { height: number; total: number; scrollY: { value: number }; rows: ListRow[]; layout: { offset: number }[]; months: MonthCount[]; cancel: number; failed: boolean; onJump: (y: number) => void }) {
   const [drag, setDrag] = useState<string | null>(null)
   const dragging = useSharedValue(0)
   const dragAt = useSharedValue(0)
   const pending = useRef<string | null>(null)
+  const tries = useRef(0)
+  useEffect(() => {
+    pending.current = null
+  }, [cancel])
+  useEffect(() => {
+    if (failed) pending.current = null
+  }, [failed])
   const span = Math.max(1, total - height)
   const room = Math.max(1, height - HANDLE_H)
   const boxes = useMemo(() => monthLayout(months, 1, 1, 0), [months])
@@ -67,7 +75,8 @@ function FastScroller({ height, total, scrollY, rows, layout, months, onJump }: 
   }
   // Pages arriving: keep following until the month's header is there.
   useEffect(() => {
-    if (pending.current) jumpTo(pending.current)
+    if (pending.current && ++tries.current <= 30) jumpTo(pending.current)
+    else pending.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows])
   const at = (y: number) => {
@@ -90,6 +99,7 @@ function FastScroller({ height, total, scrollY, rows, layout, months, onJump }: 
       onResponderTerminationRequest={() => false}
       onResponderGrant={(e) => {
         pending.current = null
+        tries.current = 0
         at(e.nativeEvent.locationY)
       }}
       onResponderMove={(e) => at(e.nativeEvent.locationY)}
@@ -135,6 +145,8 @@ export default function Photos() {
   const counts = useMemo(() => (!filtered && months && months.length >= 2 ? new Map(months.map((x) => [x.m, x.n])) : undefined), [months, filtered])
   const sheets = usePhotoSheet()
   const [box, setBox] = useState({ w: 0, h: 0 })
+  // Bumped when the user drags the list, so a scroller jump still waiting for its month gives up.
+  const [userDrags, setUserDrags] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const list = useRef<FlatList<ListRow>>(null)
   const [settings, setSettings] = useState(false)
@@ -295,6 +307,7 @@ export default function Photos() {
               keyExtractor={(r) => r.key}
               getItemLayout={(_, i) => ({ ...layout[i], index: i })}
               onScroll={onScroll}
+              onScrollBeginDrag={() => setUserDrags((n) => n + 1)}
               scrollEventThrottle={16}
               initialNumToRender={12}
               windowSize={7}
@@ -347,7 +360,7 @@ export default function Photos() {
             </View>
           )}
           {trashAsk && <StackTrashDialog items={trashAsk} onChoose={trashPicked} onClose={() => setTrashAsk(null)} />}
-          {total > box.h * 2 && <FastScroller height={box.h} total={total} scrollY={scrollY} rows={rows} layout={layout} months={counts ? months! : []} onJump={(y) => list.current?.scrollToOffset({ offset: y, animated: false })} />}
+          {total > box.h * 2 && <FastScroller height={box.h} total={total} scrollY={scrollY} rows={rows} layout={layout} months={counts ? months! : []} cancel={userDrags} failed={photos.isError} onJump={(y) => list.current?.scrollToOffset({ offset: y, animated: false })} />}
         </View>
       </GestureDetector>
     </View>

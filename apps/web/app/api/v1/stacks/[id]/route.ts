@@ -5,7 +5,7 @@ import { setCover, stackMembers, unstack } from "@/lib/stacks"
 
 type Ctx = { params: Promise<{ id: string }> }
 
-// The stack's photos, first taken first, and which one is the cover. Mine only.
+// The stack's photos, first taken first, and which one is the cover. Mine, or a partner's (read-only).
 export const GET = (_: Request, { params }: Ctx) =>
   withMember(async (me) => {
     const r = await stackMembers(me, (await params).id)

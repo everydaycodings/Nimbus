@@ -31,7 +31,8 @@ export async function geonamesRefresh() {
     const rows = stdout.toString().split("\n").flatMap((l) => parseCity(l, a, c) ?? [])
     if (rows.length < 1000) throw new Error("The GeoNames file looks empty.")
     await sql.begin(async (tx) => {
-      await tx`truncate geo_places`
+      // delete, not truncate: truncate would lock out every place lookup until the load commits; readers keep the old list.
+      await tx`delete from geo_places`
       for (let i = 0; i < rows.length; i += 2000) await tx`insert into geo_places ${tx(rows.slice(i, i + 2000) as GeoRow[])}`
       // Photos that found nothing (no list yet) look again.
       await tx`update file_versions set place_id = null where place_id = 0`

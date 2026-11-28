@@ -22,7 +22,6 @@ import {
 import { applyMeta } from "../lib/photo-meta.ts"
 import { readXmp } from "../lib/xmp.ts"
 import { toJpeg } from "../lib/image-preview.ts"
-import { nearestPlace } from "@nimbus/shared/photo-meta"
 import { nice } from "../lib/nice.ts"
 import { previewKey } from "../lib/playback-rules.ts"
 import { rawTags } from "../lib/raw-preview.ts"
@@ -257,8 +256,18 @@ async function tagNode(ownerId: string, nodeId: string, name: string) {
 // date + zone, GPS, rating (1-5), description and keywords (the owner's tags). Read only, never written back; XMP
 // outranks EXIF and loses to a sidecar from Takeout or the user's own edit (lib/photo-meta applyMeta).
 // An .xmp uploaded or changed in the last 2 minutes sends its photo through again.
-// ponytail: 50 photos whose sidecar keeps failing (exiftool down) are retried first every sweep; the reset scans nodes by name, so a library with millions of files wants an index on (parent_id, lower(name)).
+// Versions that will never need an .xmp read (not a current version, trashed, vault, not media) are marked checked
+// as they come up, so the unchecked set (indexed) stays small. Only an exiftool or storage failure is tried again, 3 times.
+// ponytail: the reset scans nodes by name, so a library with millions of files wants an index on (parent_id, lower(name)).
+const xmpTries = new Map<string, number>()
 export async function xmpMisses() {
+  // A brand-new version may not be its file's current one yet, so it waits 5 minutes before counting as "not current".
+  await sql`update file_versions set xmp_checked = true where id in (
+    select v.id from file_versions v left join nodes n on n.id = v.node_id and n.current_version_id = v.id
+    where v.xmp_checked = false and (n.id is not null or v.created_at < now() - interval '5 minutes')
+      and not coalesce(v.enc_key is null and n.vault_id is null and n.trashed_at is null
+        and (n.name ~* ${MEDIA_NAME_RE} or (v.mime ~ ${MEDIA_MIME_RE} and n.name !~* ${NOT_MEDIA_NAME_RE})), false)
+    order by v.created_at desc limit 1000)`
   await sql`update file_versions v set xmp_checked = false
     from nodes n, nodes x
     where v.xmp_checked and v.id = n.current_version_id and x.kind = 'file' and x.trashed_at is null
@@ -280,40 +289,46 @@ export async function xmpMisses() {
   for (const f of rows) {
     if (f.xkey && Number(f.xsize) > 0 && Number(f.xsize) <= 2 * 1024 ** 2) {
       const dir = await mkdtemp(join(tmpdir(), "nimbus-xmp-"))
+      // Reading the object or running exiftool may work next time; a bad file, value or tag won't.
+      let retryable = true
       try {
         await writeFile(join(dir, "s.xmp"), await read(f.xkey, Number(f.xsize)))
         const x = await readXmp(join(dir, "s.xmp"))
+        retryable = false
         await applyMeta(sql, f.id, { takenAt: x.taken, tzOffset: x.offset, ...x.gps, rating: x.rating, description: x.description }, "xmp")
         for (const k of x.keywords) await tagNode(f.owner, f.node, k)
       } catch (e) {
         const err = e as Error
         if (err.name !== "NoSuchKey") {
           console.error(`xmp ${f.id}: ${err.message}`)
-          continue
+          const tries = (xmpTries.get(f.id) ?? 0) + 1
+          if (retryable && !(err instanceof SyntaxError) && tries < 3) {
+            xmpTries.set(f.id, tries)
+            continue
+          }
         }
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
     }
+    xmpTries.delete(f.id)
     await sql`update file_versions set xmp_checked = true where id = ${f.id}`
   }
   return rows.length
 }
 
-// Gives up to 50 current versions with GPS the nearest GeoNames place (half a degree around the point), or 0 when there is none.
+// Gives up to 200 versions with GPS (any version, so none is left waiting forever) the nearest GeoNames place (half a
+// degree around the point, nearest as @nimbus/shared/photo-meta nearestPlace measures it), or 0 when there is none.
 // An empty place list (not loaded yet) leaves them alone, so they look again once it is.
 export async function geocodeMisses() {
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from (select 1 from geo_places limit 1) t`
   if (!n) return 0
-  const rows = await sql<{ id: string; lat: number; lng: number }[]>`
-    select v.id, v.lat, v.lng from file_versions v join nodes n on n.current_version_id = v.id
-    where v.place_id is null and v.lat is not null and v.lng is not null and n.vault_id is null
-    order by v.created_at desc limit 50`
-  for (const v of rows) {
-    const near = await sql<{ id: number; lat: number; lng: number }[]>`
-      select id, lat, lng from geo_places
-      where lat between ${v.lat - 0.5} and ${v.lat + 0.5} and lng between ${v.lng - 0.5} and ${v.lng + 0.5}`
-    await sql`update file_versions set place_id = ${nearestPlace(v.lat, v.lng, near)?.id ?? 0} where id = ${v.id}`
-  }
+  const rows = await sql`update file_versions f set place_id = coalesce(p.gid, 0) from (
+      select v.id, (select g.id from geo_places g
+        where g.lat between v.lat - 0.5 and v.lat + 0.5 and g.lng between v.lng - 0.5 and v.lng + 0.5
+        order by power((g.lng - v.lng) * cos(radians(v.lat)), 2) + power(g.lat - v.lat, 2) limit 1) as gid
+      from file_versions v where v.place_id is null and v.lat is not null and v.lng is not null
+      order by v.created_at desc limit 200) p
+    where f.id = p.id returning f.id`
   return rows.length
 }

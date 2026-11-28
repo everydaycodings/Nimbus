@@ -3,6 +3,7 @@
 import "server-only"
 
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm"
+import { z } from "zod"
 import { suggestTrips } from "@nimbus/shared/photo-meta"
 import type { CityPlaces, PhotoMeta, PhotoMetaRequest, TripSuggestion } from "@nimbus/shared/api"
 
@@ -36,8 +37,24 @@ export async function photoMeta(versionId: string): Promise<PhotoMeta | null> {
   return { ...rest, place: city && country ? { city, admin1, country } : null }
 }
 
-// Sets date, zone, location or rating on the owner's photos, as the user (nothing else may replace it later).
-// A new location clears the place name; the worker finds the new one.
+// What PATCH /api/v1/photos/meta and the setPhotoMeta server action accept.
+export const photoMetaBody = z
+  .object({
+    ids: z.array(z.string()).min(1).max(5000),
+    takenAt: z.string().datetime().optional(),
+    shiftMinutes: z.number().int().min(-5_256_000).max(5_256_000).optional(),
+    tzOffset: z.number().int().min(-720).max(840).nullable().optional(),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
+    clearLocation: z.boolean().optional(),
+    rating: z.number().int().min(0).max(5).optional(),
+    description: z.string().max(2000).nullable().optional(),
+  })
+  .refine((b) => !(b.takenAt && b.shiftMinutes), "Send takenAt or shiftMinutes, not both.")
+  .refine((b) => (b.lat === undefined) === (b.lng === undefined), "Send lat and lng together.")
+
+// Sets date, zone, location, rating or description on the owner's photos, as the user (nothing else may replace it
+// later). A new location clears the place name; the worker finds the new one.
 export async function updatePhotoMeta(me: Me, b: PhotoMetaRequest): Promise<{ updated: number }> {
   const ids = [...new Set(b.ids)].filter((id) => UUID.test(id)).slice(0, 5000)
   const set: Record<string, unknown> = {}
@@ -54,6 +71,10 @@ export async function updatePhotoMeta(me: Me, b: PhotoMetaRequest): Promise<{ up
   if (b.rating !== undefined) {
     set.rating = b.rating >= 1 ? b.rating : null
     set.ratingSource = "user"
+  }
+  if (b.description !== undefined) {
+    set.description = b.description?.replace(/\0/g, "").trim() || null
+    set.descriptionSource = "user"
   }
   if (!ids.length || !Object.keys(set).length) return { updated: 0 }
   const rows = await db

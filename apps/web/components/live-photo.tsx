@@ -11,7 +11,8 @@ export const isLive = (p: Partial<PhotoItem>) => Boolean(p.liveVideoId || p.moti
 
 export const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-// The clip's short-lived URL, kept 20 minutes (they last an hour). `link`: a public page's token, "a:<token>" for albums.
+// The clip's short-lived URL, kept 20 minutes (they last an hour); no clip or an error isn't kept, so the next look asks
+// again. `link`: a public page's token, "a:<token>" for albums.
 const cache = new Map<string, { at: number; url: Promise<string | null> }>()
 export function liveSrc(id: string, link?: string) {
   const k = `${link ?? ""}:${id}`
@@ -23,6 +24,9 @@ export function liveSrc(id: string, link?: string) {
       : fetch(`/api/v1/items/${id}/live`).then((r) => (r.ok ? r.json().then((j: { url: string }) => j.url) : null))
   ).catch(() => null)
   cache.set(k, { at: Date.now(), url })
+  void url.then((u) => {
+    if (!u && cache.get(k)?.url === url) cache.delete(k)
+  })
   return url
 }
 

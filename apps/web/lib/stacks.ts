@@ -4,11 +4,12 @@ import "server-only"
 
 import { and, eq, isNull, sql } from "drizzle-orm"
 import { coverOf } from "@nimbus/shared/stacks"
+import { IMAGE, RAW, VIDEO } from "@nimbus/shared/file-rules"
 
-import { ownerIfAll } from "@/lib/access"
+import { accessTo, atLeast, ownerIfAll, writeRole } from "@/lib/access"
 import { db } from "@/lib/db"
 import { nodes } from "@/lib/db/schema"
-import { UUID, openableFile, photoItems } from "@/lib/files"
+import { UUID, openableFile, partnerMedia, photoItems } from "@/lib/files"
 import { presignGet } from "@/lib/s3"
 import { publicBlock } from "@/lib/scan-rules"
 import type { ScanState } from "@nimbus/shared/scan"
@@ -51,15 +52,21 @@ export async function withLive(rawIds: string[]) {
 }
 
 // Restoring from the trash brings back what went with it: a still's Live Photo video, and a stack trashed whole.
-export async function withTrashed(rawIds: string[]) {
+// Only what was trashed in the same go (same owner, same trashed_at) and that the user may restore comes along.
+export async function withTrashed(userId: string, rawIds: string[]) {
   const ids = cleanIds(rawIds)
   if (!ids.length) return ids
   const more = await db.execute<{ id: string }>(sql`
-    with s as (select stack_id from nodes where id in ${ids} and stack_id is not null)
-    select n.id from nodes n where n.trashed_at is not null and (
-      n.live_of_id in ${ids} or n.stack_id in (select stack_id from s)
-      or n.live_of_id in (select id from nodes where stack_id in (select stack_id from s)))`)
-  return [...new Set([...ids, ...more.map((r) => r.id)])]
+    with s as (select id, owner_id, trashed_at, stack_id from nodes where id in ${ids} and trashed_at is not null)
+    select n.id from nodes n join s on n.owner_id = s.owner_id and n.trashed_at = s.trashed_at
+    where n.live_of_id = s.id or n.stack_id = s.stack_id
+      or n.live_of_id in (select m.id from nodes m where m.stack_id = s.stack_id)`)
+  const access = await accessTo(userId, more.map((r) => r.id))
+  const ok = more.filter((r) => {
+    const a = access.get(r.id)
+    return a && atLeast(writeRole(a), "editor")
+  })
+  return [...new Set([...ids, ...ok.map((r) => r.id)])]
 }
 
 // Stacks that lost members: those left with fewer than two photos are dissolved, one whose cover is gone gets the first taken.
@@ -90,7 +97,10 @@ export async function createStack(me: Me, rawIds: string[]): Promise<Result & { 
           and n.owner_id = ${me.id} and n.kind = 'file' and n.trashed_at is null
           and n.vault_id is null and n.live_of_id is null`)
     : []
-  if (picked.length < 2 || !picked.every((i) => rows.some((r) => r.id === i))) return { error: "Pick at least two of your own photos." }
+  // Photos and videos only, so the cover is always one the timeline shows (or its members would vanish).
+  const media = (n: string) => IMAGE.test(n) || RAW.test(n) || VIDEO.test(n)
+  if (picked.length < 2 || !picked.every((i) => rows.some((r) => r.id === i)) || !rows.every((r) => media(r.name)))
+    return { error: "Pick at least two of your own photos." }
   const ids = rows.map((r) => r.id)
   return db.transaction(async (tx) => {
     const old = await stacksOf(tx, ids)
@@ -124,17 +134,21 @@ export async function setCover(me: Me, id: string, cover: string): Promise<Resul
   return r.count ? {} : { error: "That stack isn't available." }
 }
 
-// A stack's photos, first taken first, and its cover.
+// A stack's photos, first taken first, and its cover. A partner's stack shows what the partner shares (read-only).
 export async function stackMembers(me: Me, id: string) {
   if (!UUID.test(id)) return null
-  const [s] = await db.execute<{ cover: string | null }>(sql`select cover_node_id as cover from stacks where id = ${id} and owner_id = ${me.id}`)
+  const [s] = await db.execute<{ cover: string | null; owner: string }>(
+    sql`select cover_node_id as cover, owner_id as owner from stacks where id = ${id}`
+  )
   if (!s) return null
+  const mine = s.owner === me.id
   const { items } = await photoItems(
     me.id,
-    and(eq(nodes.stackId, id), eq(nodes.ownerId, me.id), isNull(nodes.trashedAt), isNull(nodes.vaultId)),
+    and(eq(nodes.stackId, id), mine ? and(eq(nodes.ownerId, me.id), isNull(nodes.trashedAt), isNull(nodes.vaultId)) : partnerMedia(me.id, true)),
     500
   )
-  return { items: items.reverse(), cover: s.cover }
+  if (!mine && !items.length) return null
+  return { items: items.reverse(), cover: s.cover, mine }
 }
 
 // Trash from Photos: a Live Photo's video goes with its still. `all`: whole stacks go; otherwise the photos leave
@@ -150,12 +164,13 @@ export async function trashPhotos(me: Me, rawIds: string[], all = false): Promis
     take = await withLive([...take, ...members.map((m) => m.id)])
     return trashAs(me.id, take)
   }
-  const stacks = await db.transaction(async (tx) => {
-    const s = await stacksOf(tx, take)
-    await tx.execute(sql`update nodes set stack_id = null where id in ${take} and stack_id is not null`)
-    return s
-  })
+  // Trash first, then leave the stacks and repair them in one go: a failure halfway leaves no stack without its photos.
   const r = await trashAs(me.id, take)
-  await db.transaction((tx) => repair(tx, stacks))
+  if (r.error) return r
+  await db.transaction(async (tx) => {
+    const stacks = await stacksOf(tx, take)
+    await tx.execute(sql`update nodes set stack_id = null where id in ${take} and stack_id is not null`)
+    await repair(tx, stacks)
+  })
   return r
 }
