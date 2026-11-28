@@ -9,12 +9,14 @@ import { join, resolve } from "node:path"
 import { lookup } from "mime-types"
 
 import { MEDIA_MIME_RE, MEDIA_NAME_RE, NOT_MEDIA_NAME_RE } from "../lib/file-rules.ts"
-import { BATCH, chunk, compare, isUnder, libKey, relTooLong, skipName } from "../lib/library-rules.ts"
-import { enqueueDerive, enqueueLibrary } from "../lib/redis.ts"
+import { BATCH, chunk, compare, libKey, relTooLong, skipName } from "../lib/library-rules.ts"
+import { enqueueDerive, enqueueLibrary, libraryQueue } from "../lib/redis.ts"
+import { deleteKeys, derivedKeys, removeObjects } from "../lib/s3.ts"
 import { sql } from "./indexer.ts"
 
 type Lib = { id: string; name: string; dir: string; ownerId: string; rootNodeId: string | null; gen: number; albums: boolean }
-type Job = { libraryId: string; gen?: number; paths?: string[]; total?: number }
+// `partial`: the walk couldn't read some folder, so finish marks nothing offline.
+type Job = { libraryId: string; gen?: number; paths?: string[]; total?: number; partial?: boolean }
 
 const root = () => resolve(process.env.LIBRARIES_ROOT || "/libraries")
 const getLib = async (id: string) =>
@@ -68,6 +70,7 @@ export async function libraryWalk({ libraryId }: Job) {
     buf = []
   }
   const errors: string[] = []
+  let partial = false
   const stack = [""]
   while (stack.length) {
     const rel = stack.pop()!
@@ -83,16 +86,19 @@ export async function libraryWalk({ libraryId }: Job) {
         }
       }
     } catch (e) {
+      partial = true
       errors.push(`Couldn't read ${rel || "the top folder"}: ${(e as Error).message}`)
     }
   }
   await flush()
+  if (partial) errors.unshift("Nothing was marked offline this time: some folders couldn't be read.")
   await note(libraryId, errors.slice(0, 10))
   await sql`update libraries set progress = ${sql.json({ state: "scanning", seen: 0, total, at: Date.now() })} where id = ${libraryId}`
-  await enqueueLibrary("finish", { libraryId, gen, total })
+  await enqueueLibrary("finish", { libraryId, gen, total, partial })
 }
 
 // Folder rows for each directory of the batch's paths, parents first. `cache` maps a relative directory to its node id.
+// False when a file holds a folder's name (apart from capitals), so the file can't go in.
 async function folders(tx: TransactionSql, l: Lib, gen: number, cache: Map<string, string>, rel: string) {
   const parts = rel.split("/").slice(0, -1)
   for (let i = 1; i <= parts.length; i++) {
@@ -108,10 +114,13 @@ async function folders(tx: TransactionSql, l: Lib, gen: number, cache: Map<strin
       got?.id ??
       (
         await tx<{ id: string }[]>`
-          select id from nodes where parent_id = ${parent} and lower(name) = lower(${name}) and trashed_at is null`
-      )[0].id
+          select id from nodes where parent_id = ${parent} and lower(name) = lower(${name}) and trashed_at is null
+            and kind = 'folder'`
+      )[0]?.id
+    if (!id) return false
     cache.set(dir, id)
   }
+  return true
 }
 
 export async function libraryBatch({ libraryId, gen, paths }: Job) {
@@ -125,9 +134,13 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
   for (const rel of paths) {
     if (rel.split("/").some(skipName) || relTooLong(rel)) continue
     try {
-      const full = await realpath(join(top, rel))
-      if (!isUnder(top, full)) throw new Error("outside the library")
-      const s = await stat(full)
+      // Symlinks are not followed, as in the walk: a path through one counts as gone.
+      const path = join(top, rel)
+      if ((await realpath(path)) !== path) {
+        gone.push(rel)
+        continue
+      }
+      const s = await stat(path)
       if (s.isDirectory()) dirty = true
       else if (s.isFile()) found.set(rel, { size: s.size, mtime: Math.floor(s.mtimeMs) })
     } catch (e) {
@@ -139,6 +152,8 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
   if (dirty) await enqueueLibrary("walk", { libraryId }, `walk-${libraryId}`).catch(() => {})
   const currentGen = gen ?? l.gen
   const derive: string[] = []
+  // Changed files: their thumbnails, previews and video copies were made from the old bytes.
+  const stale: string[] = []
   await sql.begin(async (tx) => {
     await tx`select set_config('nimbus.library_sync', 'on', true)`
     const had = new Map(
@@ -175,11 +190,16 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
           taken_at = case when date_source in ('user', 'sidecar') then taken_at else null end
           where id = ${row!.vid}`
         await tx`delete from node_content where version_id = ${row!.vid}`
-        await tx`update nodes set size = ${now.size}, mime = ${mime}, updated_at = ${at}, lib_seen = ${currentGen}, offline_at = null
-          where id = ${row!.id}`
+        await tx`update nodes set size = ${now.size}, mime = ${mime}, updated_at = ${at},
+          lib_seen = greatest(coalesce(lib_seen, 0), ${currentGen}), offline_at = null where id = ${row!.id}`
+        await tx`delete from video_renditions where source_key = ${key}`
+        stale.push(key)
         derive.push(row!.vid)
       } else {
-        await folders(tx, l, currentGen, cache, rel)
+        if (!(await folders(tx, l, currentGen, cache, rel))) {
+          errors.push(`${rel}: skipped, a file in the way has the name of one of its folders.`)
+          continue
+        }
         const [n] = await tx<{ id: string }[]>`
           insert into nodes (owner_id, parent_id, kind, name, size, mime, s3_key, library_id, lib_seen, updated_at)
           values (${l.ownerId}, ${cache.get(rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "")!}, 'file', ${name}, ${now.size},
@@ -211,6 +231,8 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
         update nodes set lib_seen = greatest(coalesce(lib_seen, 0), ${currentGen}), offline_at = null
         where id in (select id from up) and library_id = ${libraryId} and id <> ${l.rootNodeId!}`
   })
+  // Removed now, before the redo is queued (a queued delete could land after the new thumbnail).
+  for (const keys of chunk(stale.flatMap(derivedKeys), 1000)) await removeObjects(keys).catch(() => deleteKeys(stale))
   for (const v of derive) await enqueueDerive(v).catch(() => {})
   await note(libraryId, errors.slice(0, 5))
   if (gen)
@@ -220,13 +242,21 @@ export async function libraryBatch({ libraryId, gen, paths }: Job) {
 
 const MEDIA = sql`(n.name ~* ${MEDIA_NAME_RE} or (n.mime ~ ${MEDIA_MIME_RE} and n.name !~* ${NOT_MEDIA_NAME_RE}))`
 
-export async function libraryFinish({ libraryId, gen }: Job) {
+export async function libraryFinish(job: Job) {
+  const { libraryId, gen, partial } = job
   const l = await getLib(libraryId)
   if (!l) return
+  // A batch of this scan still waiting (a retry, say) would find its files after they were marked offline: finish after it.
+  const waiting = await libraryQueue.getJobs(["waiting", "prioritized", "delayed", "active"])
+  if (waiting.some((j) => j?.name === "batch" && j.data?.libraryId === libraryId && j.data?.gen === gen)) {
+    await enqueueLibrary("finish", job, undefined, 30_000)
+    return
+  }
   await sql.begin(async (tx) => {
     await tx`select set_config('nimbus.library_sync', 'on', true)`
-    await tx`update nodes set offline_at = now() where library_id = ${libraryId} and id <> ${l.rootNodeId!}
-      and lib_seen < ${gen!} and offline_at is null`
+    if (!partial)
+      await tx`update nodes set offline_at = now() where library_id = ${libraryId} and id <> ${l.rootNodeId!}
+        and lib_seen < ${gen!} and offline_at is null`
     await tx`update nodes set lib_seen = ${gen!} where id = ${l.rootNodeId!}`
     if (l.albums) {
       // One album per folder that holds photos or videos directly; items follow the folder, offline ones drop out.
@@ -280,7 +310,7 @@ export async function watchLibraries() {
     if (watchers.get(l.id)?.dir === l.dir) continue
     try {
       const w = watch(join(root(), l.dir), { recursive: true }, (_, file) => {
-        const rel = file?.toString().split("\\").join("/")
+        const rel = file?.toString()
         if (!rel || rel.split("/").some(skipName)) return
         if (!pending.has(l.id)) pending.set(l.id, new Set())
         pending.get(l.id)!.add(rel)

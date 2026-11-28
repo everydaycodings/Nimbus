@@ -24,6 +24,14 @@ BEGIN
       OR NEW.s3_key IS DISTINCT FROM OLD.s3_key
       OR NEW.trashed_at IS DISTINCT FROM OLD.trashed_at
       OR NEW.library_id IS DISTINCT FROM OLD.library_id
+      OR NEW.owner_id IS DISTINCT FROM OLD.owner_id
+    ) THEN
+      RAISE EXCEPTION 'Library files are read-only' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.library_id IS NULL AND (
+      NEW.library_id IS NOT NULL
+      OR (NEW.parent_id IS DISTINCT FROM OLD.parent_id
+        AND EXISTS (SELECT 1 FROM nodes p WHERE p.id = NEW.parent_id AND p.library_id IS NOT NULL))
     ) THEN
       RAISE EXCEPTION 'Library files are read-only' USING ERRCODE = 'check_violation';
     END IF;

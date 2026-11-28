@@ -38,7 +38,7 @@ import { notifyEdit } from "@/lib/notify"
 import { checkStorage, getUsage, spaceLeft } from "@/lib/quota"
 import { enqueueDerive } from "@/lib/redis"
 import { infectedNode } from "@/lib/files"
-import { getRange } from "@/lib/s3"
+import { deleteKeys, getRange, keyForCopy } from "@/lib/s3"
 import { mimeFor, storeFile } from "@/lib/store-file"
 import {
   CLASH,
@@ -357,18 +357,24 @@ async function saveOver(me: string, src: Row, old: Row, move: boolean) {
     .from(fileVersions)
     .where(eq(fileVersions.id, src.currentVersionId!))
   if (!v) return say(409)
+  // A library file's copy gets its own object; one gone from the disk has nothing to copy.
+  const key = move ? v.key : await keyForCopy(v.key)
+  if (!key) return say(404)
   const added = await db.transaction(async (tx) => {
     const added = await addVersion(tx, old.id, {
-      s3Key: v.key,
+      s3Key: key,
       size: v.size,
       mime: v.mime,
       uploadedBy: me,
     })
     await tx
       .update(nodes)
-      .set({ s3Key: v.key, size: v.size, mime: v.mime, currentVersionId: added.id, updatedAt: new Date() })
+      .set({ s3Key: key, size: v.size, mime: v.mime, currentVersionId: added.id, updatedAt: new Date() })
       .where(eq(nodes.id, old.id))
     return added
+  }).catch(async (e) => {
+    if (key !== v.key) await deleteKeys([key])
+    throw e
   })
   if (move) {
     await deleteNodes(eq(nodes.id, src.id))
@@ -383,6 +389,7 @@ async function saveOver(me: string, src: Row, old: Row, move: boolean) {
 
 // Copies share the originals' S3 objects (deletes are reference-counted), so
 // no bytes move. Bytes still count once against a different owner's quota.
+// Library files are copied into objects of their own (and count); offline ones are left out.
 async function copyTree(
   me: string,
   src: Row,
@@ -405,19 +412,36 @@ async function copyTree(
             select id, parent_id, kind, name, size, mime, s3_key, 0 as depth from nodes where id = ${src.id}
             union all
             select n.id, n.parent_id, n.kind, n.name, n.size, n.mime, n.s3_key, t.depth + 1
-            from nodes n join t on n.parent_id = t.id where n.trashed_at is null
+            from nodes n join t on n.parent_id = t.id where n.trashed_at is null and n.offline_at is null
           )
           select * from t order by depth`)
       : [{ id: src.id, parent_id: src.parentId, kind: src.kind, name: src.name, size: String(src.size), mime: src.mime, s3_key: src.s3Key }]
-  if (at.ownerId !== src.ownerId) {
+  const counts = at.ownerId !== src.ownerId || !!src.libraryId
+  if (counts) {
     const total = rows.reduce((s, r) => s + (r.kind === "file" ? Number(r.size) : 0), 0)
     const left = await spaceLeft(at.ownerId)
     if (left !== null && total > left) return say(507, "Storage is full.")
   }
+  const keys = new Map<string, string>()
+  const own: string[] = []
+  for (const r of rows) {
+    if (r.kind !== "file" || !src.libraryId) continue
+    const key = await keyForCopy(r.s3_key!).catch(async (e) => {
+      await deleteKeys(own)
+      throw e
+    })
+    if (!key) continue
+    keys.set(r.id, key)
+    own.push(key)
+  }
+  // The file itself is offline.
+  if (src.libraryId && src.kind === "file" && !keys.size) return say(404)
   const versions: string[] = []
   await db.transaction(async (tx) => {
     const ids = new Map<string, string>()
     for (const [i, r] of rows.entries()) {
+      if (src.libraryId && r.kind === "file" && !keys.has(r.id)) continue
+      const key = keys.get(r.id) ?? r.s3_key
       const [n] = await tx
         .insert(nodes)
         .values({
@@ -427,13 +451,13 @@ async function copyTree(
           name: i === 0 ? name : r.name,
           size: Number(r.size),
           mime: r.mime,
-          s3Key: r.s3_key,
+          s3Key: key,
         })
         .returning({ id: nodes.id })
       ids.set(r.id, n.id)
       if (r.kind === "file") {
         const v = await addVersion(tx, n.id, {
-          s3Key: r.s3_key!,
+          s3Key: key!,
           size: Number(r.size),
           mime: r.mime,
           uploadedBy: me,
@@ -442,9 +466,12 @@ async function copyTree(
         if (!isJunk(i === 0 ? name : r.name)) versions.push(v.id)
       }
     }
+  }).catch(async (e) => {
+    await deleteKeys(own)
+    throw e
   })
   if (at.ownerId !== me && at.parentId) await notifyEdit(me, at.parentId)
-  if (at.ownerId !== src.ownerId) await checkStorage(at.ownerId)
+  if (counts) await checkStorage(at.ownerId)
   for (const id of versions) await enqueueDerive(id)
   return null
 }

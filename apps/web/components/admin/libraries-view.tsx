@@ -2,9 +2,9 @@
 
 import { Dialog } from "@base-ui/react/dialog"
 import { BooksIcon, PlusIcon } from "@phosphor-icons/react"
-import { useEffect, useId, useState, useTransition } from "react"
+import { useEffect, useId, useRef, useState, useTransition } from "react"
 
-import { createLibrary, libraryStatus, removeLibrary, removeOfflineFiles, scanLibrary } from "@/app/(app)/admin/actions"
+import { createLibrary, libraryProgressStatus, libraryStatus, removeLibrary, removeOfflineFiles, scanLibrary } from "@/app/(app)/admin/actions"
 import { ConfirmButton } from "@/components/admin/confirm-button"
 import { SELECT } from "@/components/admin/setting-styles"
 import { DIALOG_BACKDROP, DIALOG_POPUP } from "@/components/overlay-styles"
@@ -39,13 +39,26 @@ export function LibrariesView({
   const [rows, setRows] = useState(initial)
   const [adding, setAdding] = useState(false)
   const [pending, start] = useTransition()
-  // Live progress: ask again every few seconds, quicker while a scan runs.
+  const refresh = () => libraryStatus().then(setRows, () => {})
+  // Live progress: ask again every few seconds, quicker while a scan runs. Only progress is polled; the counts
+  // (and the folder checks) are fetched again when a scan ends.
   const scanning = rows.some((l) => l.progress?.state === "scanning")
   useEffect(() => {
-    const t = setInterval(() => libraryStatus().then(setRows, () => {}), scanning ? 2500 : 15_000)
+    const t = setInterval(
+      () =>
+        libraryProgressStatus().then((list) => {
+          const by = new Map(list.map((p) => [p.id, p]))
+          setRows((rs) => rs.map((r) => ({ ...r, ...by.get(r.id) })))
+        }, () => {}),
+      scanning ? 2500 : 15_000
+    )
     return () => clearInterval(t)
   }, [scanning])
-  const refresh = () => libraryStatus().then(setRows, () => {})
+  const wasScanning = useRef(scanning)
+  useEffect(() => {
+    if (wasScanning.current && !scanning) refresh()
+    wasScanning.current = scanning
+  }, [scanning])
 
   return (
     <div className="flex flex-col gap-4">

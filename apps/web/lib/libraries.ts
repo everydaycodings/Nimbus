@@ -68,6 +68,17 @@ export async function listLibraries(): Promise<LibraryRow[]> {
   )
 }
 
+// What the Libraries page polls: scan progress only, no counts and no disk reads.
+export async function libraryProgress(): Promise<Pick<LibraryRow, "id" | "progress" | "errors" | "lastScanAt">[]> {
+  const rows = await db
+    .select({ id: libraries.id, progress: libraries.progress, errors: libraries.errors, last: libraries.lastScanAt })
+    .from(libraries)
+  return rows.map(({ last, ...r }) => ({
+    ...(r as Pick<LibraryRow, "id" | "progress" | "errors">),
+    lastScanAt: last ? new Date(last).toISOString() : null,
+  }))
+}
+
 // Folders directly under LIBRARIES_ROOT that no library uses yet.
 export async function freeFolders() {
   const used = new Set((await db.select({ dir: libraries.dir }).from(libraries)).map((l) => l.dir))

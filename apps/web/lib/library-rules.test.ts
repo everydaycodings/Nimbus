@@ -2,7 +2,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { BATCH, byteRange, chunk, compare, isLibKey, isUnder, libKey, parseLibKey, relTooLong, safeDir, safeRel, skipName } from "./library-rules.ts"
+import { BATCH, byteRange, chunk, compare, isLibKey, isUnder, libKey, parseLibKey, relTooLong, safeDir, safeRel, sha256sumHash, skipName } from "./library-rules.ts"
+
+test("sha256sum output with an escaped name still gives the hash", () => {
+  const h = "a".repeat(64)
+  assert.equal(sha256sumHash(`${h}  /libraries/pics/a.jpg\n`), h)
+  assert.equal(sha256sumHash(`\\${h}  /libraries/pics/a\\\\b.jpg\n`), h)
+})
 
 const ID = "0b7c3a52-1d4e-4f6a-9b8c-123456789abc"
 
