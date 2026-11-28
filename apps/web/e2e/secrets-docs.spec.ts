@@ -31,9 +31,10 @@ test("Connect your apps: opens from the top bar, anchors work, code copies, fits
   expect(copied).toBe((await block.innerText()).trimEnd())
   await expect(page.locator("pre", { hasText: "nimbus.example.com" })).toHaveCount(0)
 
-  // The old address still opens it, for `nimbus login` links.
+  // The old approve address, from older `nimbus login` builds, now opens the command line page.
   await page.goto("/secrets/cli?code=NOPE-0000")
-  await expect(page.getByRole("heading", { name: "Connect your apps", level: 1 })).toBeVisible()
+  await expect(page).toHaveURL(/\/cli\?code=NOPE-0000$/)
+  await expect(page.getByRole("heading", { name: "Command line", level: 1 })).toBeVisible()
   await expect(page.getByText("That code isn't valid.")).toBeVisible()
 
   // On a phone nothing scrolls sideways, and the contents sit behind "On this page".

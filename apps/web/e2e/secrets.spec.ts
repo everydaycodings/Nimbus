@@ -245,7 +245,7 @@ test("signing in the command line from the approve page", async ({ page, baseURL
   const cli = await pwRequest.newContext({ baseURL })
   const device = unique("laptop")
   const start = await (await cli.post(`${API}/auth/device/start`, { data: { deviceName: device } })).json()
-  expect(start.verifyUrl).toContain(`/secrets/cli?code=${start.userCode}`)
+  expect(start.verifyUrl).toContain(`/cli?code=${start.userCode}`)
   expect((await cli.post(`${API}/auth/device/poll`, { data: { pollToken: start.pollToken } })).status()).toBe(202)
 
   await page.goto(new URL(start.verifyUrl).pathname + new URL(start.verifyUrl).search)
@@ -269,6 +269,7 @@ test("signing in the command line from the approve page", async ({ page, baseURL
   expect(Array.isArray((await projects.json()).projects)).toBe(true)
 
   // A member's CLI follows the unlock; a refused code never yields a token.
+  await page.goto("/secrets")
   await page.getByRole("button", { name: "Lock now" }).click()
   await expect(page.getByRole("heading", { name: "Secrets are locked" })).toBeVisible()
   const locked = await cli.get(`${API}/projects`, { headers: auth })
