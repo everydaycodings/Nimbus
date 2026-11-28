@@ -17,7 +17,8 @@ import {
 } from "../lib/extract.ts"
 import { previewKind } from "../lib/file-rules.ts"
 import { deriveQueue, transcodeQueue } from "../lib/redis.ts"
-import { presignGet } from "../lib/s3.ts"
+import { isLibKey } from "../lib/library-rules.ts"
+import { getRange, mediaSrc, sha256Lib } from "../lib/s3.ts"
 import { ocrGroups } from "@nimbus/shared/smart-groups"
 import { videoParts } from "./video-ocr.ts"
 
@@ -34,6 +35,7 @@ const s3 = new S3Client({
 
 // SHA-256 of the whole object, streamed.
 export async function sha256Of(key: string) {
+  if (isLibKey(key)) return sha256Lib(key)
   const r = await s3.send(new GetObjectCommand({ Bucket: env.S3_BUCKET!, Key: key }))
   const h = createHash("sha256")
   for await (const chunk of r.Body as AsyncIterable<Uint8Array>) h.update(chunk)
@@ -41,6 +43,7 @@ export async function sha256Of(key: string) {
 }
 
 export async function read(key: string, end: number) {
+  if (isLibKey(key)) return new Uint8Array(await new Response((await getRange(key, `bytes=0-${end - 1}`)).body).arrayBuffer())
   const r = await s3.send(
     new GetObjectCommand({
       Bucket: env.S3_BUCKET!,
@@ -90,7 +93,7 @@ export async function indexFile(f: IndexFile, bytes?: Uint8Array) {
   else
     try {
       if (video) {
-        parts = await videoParts(await presignGet(f.key, f.name, { expiresIn: 12 * 3600 }), langs, videoMin)
+        parts = await videoParts(await mediaSrc(f.key, f.name, { expiresIn: 12 * 3600 }), langs, videoMin)
         body = parts.map((p) => p.body).join("\n").slice(0, MAX_BODY)
         ocr = langs
       } else if (size) {

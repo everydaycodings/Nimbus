@@ -168,9 +168,13 @@ export type Item = {
   scan?: import("./scan").ScanState | null
   /** The virus found, when scan is "infected". */
   virus?: string | null
+  /** In an external library: read-only (no rename, move, trash, upload or edit). Missing for everything else. */
+  readOnly?: boolean
+  /** A library file no longer on the server's disk. Only Details works. */
+  offline?: boolean
 }
 
-export type SystemKind = "camera" | "phone_backup" | "partner" | "documents"
+export type SystemKind = "camera" | "phone_backup" | "partner" | "documents" | "library"
 
 export type TypeKey =
   | "folder"
@@ -212,7 +216,8 @@ export type ListResponse<T extends Item = Item> = {
 export type PathStep = { id: string; name: string; system?: SystemKind }
 
 export type FolderResponse = ListResponse & {
-  folder: { id: string; name: string; role: Role; ownerId: string; system?: SystemKind }
+  /** `readOnly`: inside an external library, so nothing can be added here. */
+  folder: { id: string; name: string; role: Role; ownerId: string; system?: SystemKind; readOnly?: boolean }
   /** Root first, as far as I may see; ends with the folder itself. */
   path: PathStep[]
 }
@@ -1145,6 +1150,10 @@ export type PartnerPatch = {
 /** POST `/partner/save`: copy a partner's photos into my files under "Photos/From <name>" (counts against my quota). */
 export type PartnerSaveRequest = { nodeIds: string[] }
 export type PartnerSaveResponse = { saved: number; folderId: string }
+
+/** POST `/library/copy`: copy files of an external library into my files (top level, counts against my quota). */
+export type LibraryCopyRequest = { ids: string[] }
+export type LibraryCopyResponse = { copied: number }
 
 // ---- Playback ----
 

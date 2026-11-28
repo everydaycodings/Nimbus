@@ -9,9 +9,10 @@ const INFO: Record<SystemKind, { label: string; name: string; does: string }> = 
   phone_backup: { label: "Contacts and calendar", name: "Phone backup", does: "Phone backup keeps your contacts and calendar in Phone backup." },
   documents: { label: "Documents", name: "Documents", does: "Documents files new scans and uploads in Documents, by year." },
   partner: { label: "Partner photos", name: "this folder", does: "Partner sharing saves your partner's photos here." },
+  library: { label: "Library", name: "this folder", does: "This folder is a library on your server's disk." },
 }
 
-export const systemLabel = (kind: SystemKind) => `Auto · ${INFO[kind].label}`
+export const systemLabel = (kind: SystemKind) => (kind === "library" ? "Library" : `Auto · ${INFO[kind].label}`)
 
 const THEN: Record<SystemAction, (name: string) => string> = {
   rename: (n) => `If you rename it, the next backup makes a new ${n} folder.`,

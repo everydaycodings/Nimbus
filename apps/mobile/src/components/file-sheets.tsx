@@ -338,6 +338,14 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
       </Sheet>
     )
 
+  // A library file gone from the server's disk can only be looked at in Details.
+  if (items.some((i) => i.offline))
+    return (
+      <Sheet onClose={onClose} header={itemsHeader(items)}>
+        {one && <SheetRow label="Details" icon={ic(Info)} onPress={() => onChange({ kind: "details", item: one })} />}
+      </Sheet>
+    )
+
   // Changes apply to the whole file, so looking at an older version offers only what's about that version.
   if (previewing && file)
     return (
@@ -366,6 +374,8 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
   const starred = items.every((i) => i.starred)
   const media = items.every((i) => i.kind === "file" && ["image", "video"].includes(typeKeyOf("file", i.mime, i.name)))
   const mine = items.every((i) => !i.role && !i.shortcut)
+  // Files of an external library: read-only, with a copy into My files instead.
+  const inLibrary = items.every((i) => i.readOnly && i.kind === "file")
   const partnerPhoto = media && items.every((i) => (i as PhotoItem).fromPartner)
   // A file with a virus in it is locked: the server refuses its bytes, so these rows would only fail.
   const infected = items.some((i) => i.scan === "infected")
@@ -498,6 +508,22 @@ function ActionsSheet({ items, role, trash, onChange, onClose, onOpen, onSelectA
             try {
               await api.post("/partner/save", { nodeIds: items.map((i) => i.id) })
               snack({ text: "Saved to your files, in Photos." })
+            } catch (e) {
+              snack({ text: errorText(e), error: true })
+            }
+            done()
+          }}
+        />
+      )}
+      {inLibrary && (
+        <SheetRow
+          label="Copy to My files"
+          needsNet
+          icon={ic(FloppyDisk)}
+          onPress={async () => {
+            try {
+              await api.post("/library/copy", { ids: items.map((i) => i.id) })
+              snack({ text: "Copied to My files." })
             } catch (e) {
               snack({ text: errorText(e), error: true })
             }

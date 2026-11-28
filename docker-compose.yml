@@ -31,6 +31,10 @@ x-nimbus: &nimbus
     # The clamav service (profile "clamav"); used only while virus scanning is on.
     CLAMD_HOST: clamav
     CLAMD_PORT: "3310"
+    # Library folders (docker-compose.override.yml, written by setup.sh) are mounted under /libraries. The AI service
+    # reads library files through the app, at this address (the public one may not be reachable from its container).
+    LIBRARIES_ROOT: /libraries
+    APP_INTERNAL_URL: http://app:3000
     # Set by setup.sh when image scanning is on; the scanner reads the registry through the registry service.
     REGISTRY_SCAN_URL: ${REGISTRY_SCAN_URL:-}
     REGISTRY_SCAN_SECRET: ${REGISTRY_SCAN_SECRET:-}

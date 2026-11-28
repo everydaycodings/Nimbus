@@ -519,6 +519,13 @@
       "when": 1798000000000,
       "tag": "0073_live_stacks",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798100000000,
+      "tag": "0074_libraries",
+      "breakpoints": true
     }
   ]
 }

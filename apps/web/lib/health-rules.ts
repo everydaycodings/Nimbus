@@ -16,6 +16,7 @@ export const SERVICES = [
   "backups",
   "builds",
   "clamav",
+  "libraries",
 ] as const
 export type Service = (typeof SERVICES)[number]
 
@@ -33,6 +34,7 @@ export const SERVICE_LABEL: Record<Service, string> = {
   backups: "Backups",
   builds: "Image builds",
   clamav: "Virus scanner",
+  libraries: "Libraries",
 }
 
 // What each check does, in the words the Health page uses.
@@ -56,6 +58,8 @@ export const PROBE_TEXT: Record<Service, string> = {
   builds:
     "Connects to BuildKit and looks for the build runner's heartbeat. Shows slow when the guard stopped builds in the last 24 hours. Only checked when setup turned image builds on.",
   clamav: "Pings ClamAV, the virus scanner. Only checked while virus scanning is on.",
+  libraries:
+    "Looks for each library's folder on the server's disk, and that it isn't empty (a disk that didn't mount). Only checked once a library exists.",
 }
 
 // Where to fix a service, when Nimbus has a page for it.
@@ -68,6 +72,7 @@ export const SERVICE_HREF: Partial<Record<Service, string>> = {
   backups: "/admin/system/backups",
   builds: "/admin/system/registry",
   clamav: "/admin/system/virus-scanning",
+  libraries: "/admin/storage/libraries",
 }
 
 // Choices for the check interval, in minutes.

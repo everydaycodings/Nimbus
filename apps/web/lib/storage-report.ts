@@ -33,7 +33,7 @@ export async function report(ownerId: string, folderId: string | null) {
       select id, kind, name, mime, size::float8 as size, parent_id as "parentId"
       from nodes
       where owner_id = ${ownerId} and kind = 'file'
-        and trashed_at is null and vault_id is null
+        and trashed_at is null and vault_id is null and library_id is null
       order by size desc limit 50`),
     db.execute<Omit<ReportRow, "where">>(sql`
       select * from (

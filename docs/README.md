@@ -9,6 +9,7 @@ if you want to work on the code.
 |---|---|
 | [Install](install.md) | Requirements, `setup.sh`, your own Postgres or S3, credentials, nginx and HTTPS, setting it up by hand |
 | [Configuration](configuration.md) | Every environment variable, and which settings live in the Admin pages |
+| [Libraries](libraries.md) | Show folders from the server's disk in Photos and Files, read-only |
 | [Backups](backups.md) | Database backups with verification, file mirror, point-in-time restore, rebuilding a dead server |
 | [Upgrading](upgrading.md) | Updating, migrations, rolling back, useful commands |
 | [Troubleshooting](troubleshooting.md) | Common problems and where to look |

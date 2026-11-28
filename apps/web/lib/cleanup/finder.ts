@@ -1,4 +1,4 @@
-// Clean up's lists. Only files the viewer owns, not in the trash, not in a Vault, current versions only.
+// Clean up's lists. Only files the viewer owns, not in the trash, not in a Vault, not in a library (read-only), current versions only.
 import "server-only"
 
 import { sql, type SQL } from "drizzle-orm"
@@ -30,7 +30,7 @@ const select = (owner: string, extra: SQL) => sql`
   from nodes n
   join file_versions v on v.id = n.current_version_id
   left join node_opens o on o.node_id = n.id and o.user_id = ${owner}
-  where n.owner_id = ${owner} and n.kind = 'file' and n.trashed_at is null and n.vault_id is null ${extra}`
+  where n.owner_id = ${owner} and n.kind = 'file' and n.trashed_at is null and n.vault_id is null and n.library_id is null ${extra}`
 
 async function place(rows: Row[]): Promise<FinderFile[]> {
   const paths = await folderPaths(rows.flatMap((r) => (r.parentId ? [r.parentId] : [])))
@@ -59,6 +59,19 @@ export async function duplicates(owner: string): Promise<FinderGroup[]> {
   const groups: FinderGroup[] = []
   for (const [key, rs] of by) groups.push({ key, files: (await place(rs)).sort(oldestFirst) })
   return groups.sort((a, b) => (b.files.length - 1) * b.files[0].size - (a.files.length - 1) * a.files[0].size)
+}
+
+// Uploaded files whose bytes are also in one of the owner's libraries: the library copy stays, so the upload can go.
+export async function inLibrary(owner: string) {
+  return place(
+    await db.execute<Row>(sql`${select(
+      owner,
+      sql`and v.sha256 is not null and n.size > 0 and exists (
+        select 1 from nodes ln join file_versions lv on lv.id = ln.current_version_id
+        where ln.owner_id = ${owner} and ln.library_id is not null and ln.offline_at is null
+          and lv.sha256 = v.sha256 and lv.size = v.size)`
+    )} order by n.size desc limit 200`)
+  )
 }
 
 export async function largest(owner: string, minBytes: number) {

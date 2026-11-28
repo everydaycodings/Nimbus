@@ -25,6 +25,7 @@ import {
   type SignupMode,
   type ToastPosition,
 } from "@/lib/db/schema"
+import { addLibrary, deleteLibrary, listLibraries, removeOffline, scanNow, type LibraryRow } from "@/lib/libraries"
 import { passkeyHost } from "@/lib/passkey-rules"
 import { POLICY_MAX, POLICY_MIN } from "@/lib/password-policy"
 import { runGc } from "@/lib/registry/gc"
@@ -992,4 +993,44 @@ export async function findMembers(q: string) {
     .where(or(ilike(user.name, like), ilike(user.email, like)))
     .orderBy(user.name)
     .limit(5)
+}
+
+// Admin → Storage → Libraries. The page polls libraryStatus while a scan runs.
+export async function libraryStatus(): Promise<LibraryRow[]> {
+  await requireAdmin()
+  return listLibraries()
+}
+
+export async function createLibrary(form: FormData): Promise<{ error?: string }> {
+  await requireAdmin()
+  const r = await addLibrary({
+    name: String(form.get("name") ?? ""),
+    dir: String(form.get("dir") ?? ""),
+    ownerId: String(form.get("owner") ?? ""),
+    albumPerFolder: form.get("albums") === "on",
+  })
+  if ("error" in r) return { error: r.error }
+  await audit("library_add", { detail: `${String(form.get("name")).trim()} (${String(form.get("dir"))})` })
+  revalidatePath("/admin/storage/libraries")
+  return {}
+}
+
+export async function scanLibrary(id: string) {
+  await requireAdmin()
+  await scanNow(String(id))
+  revalidatePath("/admin/storage/libraries")
+}
+
+export async function removeOfflineFiles(id: string) {
+  await requireAdmin()
+  const n = await removeOffline(String(id))
+  await audit("library_offline_remove", { detail: `${n} files` })
+  revalidatePath("/admin/storage/libraries")
+}
+
+export async function removeLibrary(id: string) {
+  await requireAdmin()
+  const name = await deleteLibrary(String(id))
+  if (name) await audit("library_delete", { detail: name })
+  revalidatePath("/admin", "layout")
 }

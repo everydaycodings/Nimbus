@@ -275,13 +275,58 @@ if [ -n "$HW_NVIDIA" ]; then
   grep -qs 'driver: nvidia' docker-compose.override.yml && default=y
   confirm "Found an NVIDIA GPU. Give the worker NVENC? (needs nvidia-container-toolkit)" "$default" && HW_NV=y
 fi
-if [ -e docker-compose.override.yml ] && ! grep -qs "^$HW_MARK" docker-compose.override.yml; then
-  if [ "$HW_DRI$HW_NV" != nn ]; then
-    warn "docker-compose.override.yml is yours, so it was left alone. Give the worker the device there."
+bold "Libraries (optional)"
+echo "Show folders from this server's disk (a photo archive, a NAS mount) in a member's Photos and Files,"
+echo "read-only: Nimbus never changes them and doesn't count them against anyone's storage. Each folder is"
+echo "mounted read-only into the app and the worker at /libraries/<name>; you add it in Admin → Storage → Libraries."
+LIB_HOSTS=()
+if grep -qs "^$HW_MARK" docker-compose.override.yml; then
+  while IFS= read -r line; do
+    [ -n "$line" ] && LIB_HOSTS+=("$line")
+  done < <(sed -n 's|^ *- "\(.*\):/libraries/[^:]*:ro"$|\1|p' docker-compose.override.yml | sort -u)
+  if [ ${#LIB_HOSTS[@]} -gt 0 ]; then
+    printf '  %s\n' "${LIB_HOSTS[@]}"
+    confirm "Keep these library folders?" y || LIB_HOSTS=()
   fi
-elif [ "$HW_DRI$HW_NV" = nn ]; then
+fi
+while confirm "Add a library folder?" n; do
+  ask LIB_PATH "Folder on this server (full path)" ""
+  LIB_PATH="${LIB_PATH%/}"
+  if [[ "$LIB_PATH" != /* ]] || [ ! -d "$LIB_PATH" ]; then
+    warn "$LIB_PATH isn't a folder here."
+  elif [[ "$LIB_PATH" == *:* || "$LIB_PATH" == *\"* ]]; then
+    warn "Paths with : or \" in them can't be mounted. Link the folder to a plainer path."
+  else
+    LIB_HOSTS+=("$LIB_PATH")
+  fi
+done
+if [ ${#LIB_HOSTS[@]} -gt 0 ] && [ "$(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/null || echo 0)" -lt 524288 ]; then
+  echo "Nimbus watches library folders for new files. This server allows $(cat /proc/sys/fs/inotify/max_user_watches) watches,"
+  echo "which a big photo archive can use up (a nightly scan still catches everything)."
+  if confirm "Raise the limit to 524288? (asks for sudo)" y; then
+    echo "fs.inotify.max_user_watches=524288" | sudo tee /etc/sysctl.d/60-nimbus-inotify.conf >/dev/null &&
+      sudo sysctl -q --system || warn "Couldn't raise it. Set fs.inotify.max_user_watches yourself."
+  fi
+fi
+
+# docker-compose.override.yml, written here for the GPU and the library folders. If it isn't ours, it's left alone.
+if [ -e docker-compose.override.yml ] && ! grep -qs "^$HW_MARK" docker-compose.override.yml; then
+  if [ "$HW_DRI$HW_NV" != nn ] || [ ${#LIB_HOSTS[@]} -gt 0 ]; then
+    warn "docker-compose.override.yml is yours, so it was left alone. Give the worker the GPU, and the app and worker the library folders (read-only, at /libraries/<name>), there."
+  fi
+elif [ "$HW_DRI$HW_NV" = nn ] && [ ${#LIB_HOSTS[@]} -eq 0 ]; then
   rm -f docker-compose.override.yml
 else
+  LIB_MOUNTS=()
+  declare -A LIB_USED=()
+  for host in "${LIB_HOSTS[@]}"; do
+    base=$(basename "$host" | tr -c 'A-Za-z0-9._\n-' '_')
+    name="$base"
+    n=2
+    while [ -n "${LIB_USED[$name]:-}" ]; do name="$base-$n"; n=$((n + 1)); done
+    LIB_USED[$name]=1
+    LIB_MOUNTS+=("      - \"$host:/libraries/$name:ro\"")
+  done
   {
     echo "$HW_MARK"
     echo "services:"
@@ -298,6 +343,13 @@ else
       echo "            - driver: nvidia"
       echo "              count: all"
       echo "              capabilities: [gpu, video]"
+    fi
+    if [ ${#LIB_MOUNTS[@]} -gt 0 ]; then
+      echo "    volumes:"
+      printf '%s\n' "${LIB_MOUNTS[@]}"
+      echo "  app:"
+      echo "    volumes:"
+      printf '%s\n' "${LIB_MOUNTS[@]}"
     fi
   } >docker-compose.override.yml
 fi

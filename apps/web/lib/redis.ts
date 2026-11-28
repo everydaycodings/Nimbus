@@ -28,6 +28,7 @@ const globalForRedis = globalThis as unknown as {
   importQueue?: Queue
   serverBackupQueue?: Queue
   scanQueue?: Queue
+  libraryQueue?: Queue
 }
 export const redis =
   globalForRedis.redis ??
@@ -68,6 +69,8 @@ export const IMPORT_QUEUE = "import"
 export const SERVER_BACKUP_QUEUE = "server-backup"
 // Virus scans (scripts/scan.ts), one file at a time against clamd.
 export const SCAN_QUEUE = "scan"
+// External library scans (scripts/library.ts): walk, 500-path batches, finish; one at a time.
+export const LIBRARY_QUEUE = "library"
 // Set by npm run worker:backup while it's up.
 export const BACKUP_HEARTBEAT_KEY = "backups:heartbeat"
 
@@ -98,6 +101,8 @@ export const serverBackupQueue =
   globalForRedis.serverBackupQueue ?? new Queue(SERVER_BACKUP_QUEUE, { connection: redis })
 export const scanQueue =
   globalForRedis.scanQueue ?? new Queue(SCAN_QUEUE, { connection: redis })
+export const libraryQueue =
+  globalForRedis.libraryQueue ?? new Queue(LIBRARY_QUEUE, { connection: redis })
 if (process.env.NODE_ENV !== "production")
   Object.assign(globalForRedis, {
     redis,
@@ -114,6 +119,7 @@ if (process.env.NODE_ENV !== "production")
     importQueue,
     serverBackupQueue,
     scanQueue,
+    libraryQueue,
   })
 
 // Runs the checks every `minutes`, or stops the schedule when null.
@@ -128,7 +134,7 @@ export async function scheduleHealth(minutes: number | null) {
 }
 
 export type JobName =
-  "email" | "leak-scan" | "leak-scan-user" | "secrets-rotate-root" | "secrets-sweep" | "secrets-push" | "secrets-webhook" | "secrets-lease-expire" | "delete-keys" | "tus-finish" | "backup-alert" | "orphan-sweep" | "push" | "ocr-langs" | "s3-etags" | "s3-multipart-stale" | "s3-key-reminders" | "s3-lifecycle" | "s3-usage-flush" | "s3-usage-rollup" | "registry-uploads-stale" | "registry-gc" | "registry-trash-purge" | "registry-policy" | "registry-aliases-purge" | "registry-events-purge" | "registry-mirror-expire" | "registry-webhook" | "registry-scan" | "registry-rescan" | "registry-advice" | "git-backup-tick" | "git-backup-expiry" | "registry-tools-tick" | "registry-mirror-run" | "archive-tick" | "archive-run" | "sha256-backfill" | "import-tick" | "import-run" | "server-backup-tick" | "server-backup-run" | "hw-test" | "virus-found" | "av-purge" | "geonames-refresh"
+  "email" | "leak-scan" | "leak-scan-user" | "secrets-rotate-root" | "secrets-sweep" | "secrets-push" | "secrets-webhook" | "secrets-lease-expire" | "delete-keys" | "tus-finish" | "backup-alert" | "orphan-sweep" | "push" | "ocr-langs" | "s3-etags" | "s3-multipart-stale" | "s3-key-reminders" | "s3-lifecycle" | "s3-usage-flush" | "s3-usage-rollup" | "registry-uploads-stale" | "registry-gc" | "registry-trash-purge" | "registry-policy" | "registry-aliases-purge" | "registry-events-purge" | "registry-mirror-expire" | "registry-webhook" | "registry-scan" | "registry-rescan" | "registry-advice" | "git-backup-tick" | "git-backup-expiry" | "registry-tools-tick" | "registry-mirror-run" | "archive-tick" | "archive-run" | "sha256-backfill" | "import-tick" | "import-run" | "server-backup-tick" | "server-backup-run" | "hw-test" | "virus-found" | "av-purge" | "geonames-refresh" | "library-nightly" | "library-purge"
 
 // Work the request shouldn't wait for, retried by `npm run worker` until it lands.
 // Failed jobs stay a week for a look; done ones go, since emails carry file names.
@@ -197,6 +203,17 @@ export async function enqueueScan(id: string, transferFile = false) {
   )
 }
 
+// A step of a library scan (scripts/library.ts). `jobId` makes a repeat of the same walk a no-op while one waits.
+export async function enqueueLibrary(name: "walk" | "batch" | "finish", data: object, jobId?: string) {
+  await libraryQueue.add(name, data, {
+    ...(jobId && { jobId }),
+    attempts: 3,
+    backoff: { type: "exponential", delay: 30_000 },
+    removeOnComplete: true,
+    removeOnFail: 50,
+  })
+}
+
 // Data-saver copies of a video's current version, made by the worker
 // (scripts/transcode.ts), one at a time. Retried once.
 export async function enqueueTranscode(nodeId: string) {
@@ -234,6 +251,16 @@ export async function scheduleJobs() {
     "documents-remind",
     { every: 24 * 3600_000 },
     { name: "documents-remind", opts }
+  )
+  await jobsQueue.upsertJobScheduler(
+    "library-nightly",
+    { pattern: "30 2 * * *" },
+    { name: "library-nightly", opts }
+  )
+  await jobsQueue.upsertJobScheduler(
+    "library-purge",
+    { every: 24 * 3600_000 },
+    { name: "library-purge", opts }
   )
   await jobsQueue.upsertJobScheduler(
     "av-purge",

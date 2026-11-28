@@ -30,6 +30,7 @@ import {
 } from "@/lib/health-rules"
 import { notify } from "@/lib/notify"
 import { ping, version as clamdVersion } from "@/lib/clamd"
+import { listLibraries } from "@/lib/libraries"
 import { buildsHealth } from "@/lib/registry/builds"
 import { ml as mlClient, mlBase } from "@/lib/ml"
 import {
@@ -43,6 +44,7 @@ import {
   gitBackupQueue,
   importQueue,
   jobsQueue,
+  libraryQueue,
   redis,
   registryToolsQueue,
   serverBackupQueue,
@@ -246,6 +248,15 @@ const PROBES: Record<Service, (s: Settings) => Promise<Found>> = {
     if (!s.avEnabled) return off("Virus scanning is turned off.")
     await ping()
     return { detail: `${await clamdVersion()} answered.` }
+  },
+
+  // Every library's folder is there and holds something; a missing or empty one is a disk that didn't mount.
+  async libraries() {
+    const libs = await listLibraries()
+    if (!libs.length) return off("No libraries.")
+    const bad = libs.filter((l) => l.problem)
+    if (bad.length) throw new Error(bad.map((l) => `${l.name}: ${l.problem}`).join(" "))
+    return { detail: `${libs.length} ${libs.length === 1 ? "library is" : "libraries are"} readable.` }
   },
 
   async oauth() {
@@ -477,6 +488,7 @@ const QUEUES = [
   { q: archiveQueue, label: "Website archive" },
   { q: importQueue, label: "Cloud import" },
   { q: serverBackupQueue, label: "Server Backup" },
+  { q: libraryQueue, label: "Library scans" },
 ]
 
 // Per queue: jobs waiting, running and failed, and how long the longest-waiting one has waited.

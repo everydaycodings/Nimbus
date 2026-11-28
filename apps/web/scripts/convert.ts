@@ -14,7 +14,7 @@ import sharp from "sharp"
 
 import { ffmpegArgs, extOf, HEIC, mimeOf, outSeconds, progressOf, type Hw, type Preset } from "../lib/convert/rules.ts"
 import { nice } from "../lib/nice.ts"
-import { presignGet, putStream } from "../lib/s3.ts"
+import { mediaSrc, putStream } from "../lib/s3.ts"
 import { signToken } from "../lib/upload-rules.ts"
 import { withHw } from "./hwaccel.ts"
 import { sql } from "./indexer.ts"
@@ -123,7 +123,7 @@ export async function convert(jobId: string) {
     if (!s.on) throw new Failure("The Media Converter is turned off.")
     if (!j.name || !j.key) throw new Failure("The original file is gone.")
     const p = j.preset
-    const url = await presignGet(j.key, j.name, { expiresIn: 12 * 3600 })
+    const url = await mediaSrc(j.key, j.name, { expiresIn: 12 * 3600 })
     const out = join(dir, `out.${extOf(p)}`)
     if (p.kind === "image") await image(url, j.name, p, dir, out)
     else {

@@ -4,7 +4,7 @@ import "server-only"
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 
-import { folderOwner, ownerIfAll } from "@/lib/access"
+import { accessTo, folderOwner, ownerIfAll } from "@/lib/access"
 import { record } from "@/lib/activity"
 import { db } from "@/lib/db"
 import { nodes } from "@/lib/db/schema"
@@ -19,6 +19,13 @@ export const CLASH = "Something with that name is already in this folder."
 export const GONE = "That folder is gone. Refresh and try again."
 export const NOT_ALLOWED =
   "You can't change that. Ask its owner for edit access."
+export const LIBRARY_READ_ONLY = "You can't change files in a library. They are read-only."
+
+// Why a change was refused: a library's read-only rule says so, anything else uses `fallback`.
+export async function refusal(userId: string, ids: (string | null)[], fallback: string) {
+  const got = await accessTo(userId, ids.filter((i): i is string => i !== null))
+  return [...got.values()].some((a) => a.readOnly) ? LIBRARY_READ_ONLY : fallback
+}
 
 export function cleanName(raw: string) {
   const name = raw.trim()
@@ -46,7 +53,7 @@ export async function createFolderAs(
   const clean = cleanName(raw)
   if ("error" in clean) return clean
   const owner = await folderOwner(userId, parentId)
-  if (!owner) return { error: GONE }
+  if (!owner) return { error: await refusal(userId, [parentId], GONE) }
   let id: string
   try {
     ;[{ id }] = await db
@@ -70,7 +77,7 @@ export async function renameAs(
   if ("error" in clean) return clean
   const ids = cleanIds([id])
   const owner = await ownerIfAll(userId, ids, "editor")
-  if (!owner) return { error: NOT_ALLOWED }
+  if (!owner) return { error: await refusal(userId, ids, NOT_ALLOWED) }
   const [was] = await db
     .select({ name: nodes.name, parentId: nodes.parentId })
     .from(nodes)
@@ -110,9 +117,9 @@ export async function moveAs(
 ): Promise<Result> {
   const ids = cleanIds(rawIds)
   const owner = await ownerIfAll(userId, ids, "editor")
-  if (!owner) return { error: NOT_ALLOWED }
+  if (!owner) return { error: await refusal(userId, ids, NOT_ALLOWED) }
   const target = await folderOwner(userId, parentId)
-  if (!target) return { error: GONE }
+  if (!target) return { error: await refusal(userId, [parentId], GONE) }
   if (target !== owner)
     return {
       error:
@@ -186,7 +193,7 @@ export async function trashAs(
 ): Promise<Result> {
   const ids = cleanIds(rawIds)
   const owner = await ownerIfAll(userId, ids, "editor")
-  if (!owner) return { error: NOT_ALLOWED }
+  if (!owner) return { error: await refusal(userId, ids, NOT_ALLOWED) }
   await trashNodes(db, owner, ids)
   await record(ids.map((nodeId) => ({ nodeId, actorId: userId, type: "trash" as const })))
   if (owner !== userId) await notifyEdit(userId, ids[0])

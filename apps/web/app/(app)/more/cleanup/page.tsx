@@ -1,6 +1,6 @@
 import { Finder } from "@/components/cleanup/finder"
 import { TABS, type Tab } from "@/components/cleanup/tabs"
-import { duplicates, largest, notOpened, nowMs, similar } from "@/lib/cleanup/finder"
+import { duplicates, inLibrary, largest, notOpened, nowMs, similar } from "@/lib/cleanup/finder"
 import { unhashedCount } from "@/lib/cleanup/hash"
 import { requireMember } from "@/lib/session"
 
@@ -16,12 +16,12 @@ export default async function CleanupPage({ searchParams }: { searchParams: Prom
   const q = await searchParams
   const months = num(q.months, 12, 1, 120)
   const minMb = num(q.min, 10, 1, 100_000)
-  const [indexing, sim] = await Promise.all([unhashedCount(me.id), similar(me.id)])
+  const [indexing, sim, twins] = await Promise.all([unhashedCount(me.id), similar(me.id), inLibrary(me.id)])
   const asked = TABS.find(([t]) => t === q.tab)?.[0]
-  const tab: Tab = asked === "similar" && !sim ? "duplicates" : (asked ?? "duplicates")
+  const tab: Tab = (asked === "similar" && !sim) || (asked === "library" && !twins.length) ? "duplicates" : (asked ?? "duplicates")
   const [groups, files] = await Promise.all([
     tab === "duplicates" ? duplicates(me.id) : tab === "similar" ? Promise.resolve(sim ?? []) : [],
-    tab === "largest" ? largest(me.id, minMb * 1024 * 1024) : tab === "unopened" ? notOpened(me.id, months) : [],
+    tab === "largest" ? largest(me.id, minMb * 1024 * 1024) : tab === "unopened" ? notOpened(me.id, months) : tab === "library" ? twins : [],
   ])
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -31,7 +31,7 @@ export default async function CleanupPage({ searchParams }: { searchParams: Prom
           Find files that take space for no reason. Only your own files count, and nothing leaves the trash until you empty it.
         </p>
       </header>
-      <Finder key={`${tab}:${months}:${minMb}:${groups.reduce((n, g) => n + g.files.length, files.length)}`} tab={tab} groups={groups} files={files} months={months} minMb={minMb} indexing={indexing} hasSimilar={Boolean(sim)} now={nowMs()} />
+      <Finder key={`${tab}:${months}:${minMb}:${groups.reduce((n, g) => n + g.files.length, files.length)}`} tab={tab} groups={groups} files={files} months={months} minMb={minMb} indexing={indexing} hasSimilar={Boolean(sim)} hasLibrary={twins.length > 0} now={nowMs()} />
     </div>
   )
 }

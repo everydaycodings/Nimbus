@@ -127,7 +127,7 @@ const refused = (e: Error) => e.message.startsWith("The AI service answered")
 async function speech(f: Row, c: Cfg, api: ReturnType<typeof ml>) {
   let t
   try {
-    t = await api.transcribe(await presignGet(f.key, f.name, { expiresIn: 12 * 3600 }), c.videoMin * 60, c.whisper)
+    t = await api.transcribe(await presignGet(f.key, f.name, { expiresIn: 12 * 3600, internal: true }), c.videoMin * 60, c.whisper)
   } catch (e) {
     const err = e as Error
     // Couldn't reach the service (down, or it ran out of memory on this file): try again on a
@@ -183,7 +183,7 @@ async function videoFrames(f: Row, c: Cfg, api: ReturnType<typeof ml>) {
   const dir = await mkdtemp(join(tmpdir(), "nimbus-clip-"))
   try {
     // ponytail: at most 720 frames (an hour at 5 s) per video; sample thinner for longer ones.
-    const url = await presignGet(f.key, f.name, { expiresIn: 12 * 3600 })
+    const url = await presignGet(f.key, f.name, { expiresIn: 12 * 3600, internal: true })
     // The file itself can't be read (missing or broken): marked done so it isn't retried every sweep.
     const frames = await sampleFrames(url, c.videoMin, dir, 720).catch(() => null)
     if (!frames) {

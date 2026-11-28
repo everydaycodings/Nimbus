@@ -93,6 +93,9 @@ export type Item = {
   comments?: number
   // A folder the app made itself; missing for everything else.
   system?: SystemKind
+  // In an external library: read-only. Offline: gone from the server's disk.
+  readOnly?: boolean
+  offline?: boolean
   // The viewer's S3 bucket name when they use this folder as one.
   bucket?: string
   // The viewer's own Documents entry for this file, when it has one.
@@ -173,6 +176,8 @@ const cols = (viewer: string) => ({
     where id = "nodes".current_version_id)`,
   virus: sql<string | null>`(select scan_virus from file_versions
     where id = "nodes".current_version_id and scan_state = 'infected')`,
+  readOnly: sql<boolean>`"nodes".library_id is not null`,
+  offline: sql<boolean>`"nodes".offline_at is not null`,
 })
 
 type Row = Omit<Item, "updatedAt" | "trashedAt" | "system" | "bucket"> & {
@@ -182,8 +187,10 @@ type Row = Omit<Item, "updatedAt" | "trashedAt" | "system" | "bucket"> & {
   trashedAt: Date | null
 }
 
-const toItem = ({ system, bucket, ...r }: Row): Item => ({
+const toItem = ({ system, bucket, readOnly, offline, ...r }: Row): Item => ({
   ...r,
+  ...(readOnly ? { readOnly: true } : {}),
+  ...(offline ? { offline: true } : {}),
   ...(system ? { system: system as SystemKind } : {}),
   ...(bucket ? { bucket } : {}),
   updatedAt: r.updatedAt.toISOString(),
@@ -262,6 +269,7 @@ export async function getFolder(viewer: string, id: string) {
   return {
     ...rest,
     ...(system ? { system: system as SystemKind } : {}),
+    ...(a.readOnly ? { readOnly: true } : {}),
     role: a.role,
     ownerId: a.ownerId,
   }
@@ -335,8 +343,15 @@ const notHidden = sql`("nodes".live_of_id is null or not exists (
     where k.id = "nodes".stack_id and c.id <> "nodes".id and c.trashed_at is null))`
 
 // The viewer's own live media, and `extra` to narrow it (smart group, a day, ...).
+// A library photo is shown once: when the owner also uploaded the same bytes, the upload is the one in the timeline.
+const notLibraryTwin = sql`("nodes".library_id is null or not exists (
+  select 1 from nodes u join file_versions uv on uv.id = u.current_version_id
+  where u.owner_id = "nodes".owner_id and u.library_id is null and u.trashed_at is null and u.vault_id is null
+    and uv.sha256 is not null
+    and uv.sha256 = (select sha256 from file_versions where id = "nodes".current_version_id)))`
+
 export const ownMedia = (viewer: string) =>
-  and(live(viewer), eq(nodes.kind, "file"), notJunk, isMedia, notHidden)
+  and(live(viewer), eq(nodes.kind, "file"), notJunk, isMedia, notHidden, notLibraryTwin)
 
 // Media of partners who share with the viewer and haven't been hidden, from their `since` on.
 const partnerMedia = (viewer: string) =>

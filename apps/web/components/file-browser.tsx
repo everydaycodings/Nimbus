@@ -29,6 +29,7 @@ import {
   CaretRightIcon,
   CheckIcon,
   CheckSquareIcon,
+  CopyIcon,
   ClockCounterClockwiseIcon,
   DotsThreeIcon,
   DownloadSimpleIcon,
@@ -65,6 +66,7 @@ import {
   renameItem,
   createTag,
   addShortcut,
+  copyToMyFiles,
   removeShortcut,
   restoreItems,
   setStarred,
@@ -333,12 +335,14 @@ export function FileBrowser({
   const canEdit = view !== "trash"
   const shared = role !== "owner"
   const roleOf = (i: Item): Access => i.role ?? role
+  // Inside an external library nothing is added, renamed, moved or removed.
+  const inLibrary = Boolean(path?.some((p) => p.system === "library"))
   const editable = (list: Item[]) =>
     view !== "trash" &&
     list.length > 0 &&
-    list.every((i) => roleOf(i) !== "viewer" && !i.shortcut)
+    list.every((i) => roleOf(i) !== "viewer" && !i.shortcut && !i.readOnly)
   // New folder, uploads and pastes into this folder.
-  const canAdd = view === "folder" && role !== "viewer"
+  const canAdd = view === "folder" && role !== "viewer" && !inLibrary
   const dateOf = (i: Item) => (view === "trash" ? i.trashedAt! : i.updatedAt)
   const typeOf = (i: Item) => fileType(i.kind, i.mime, i.name)
   const presentTypes = [
@@ -796,6 +800,8 @@ export function FileBrowser({
             ),
         },
       ]
+    // A file gone from the server's disk can only be looked at in Details.
+    if (t.some((i) => i.offline)) return info ? [info] : []
     const one = t.length === 1 ? t[0] : null
     const starred = t.every((i) => i.starred)
     const edit = editable(t)
@@ -826,6 +832,7 @@ export function FileBrowser({
       one &&
         one.kind === "folder" &&
         !one.shortcut &&
+        !one.readOnly &&
         roleOf(one) !== "viewer" && {
           label: "Request files…",
           icon: UploadSimpleIcon,
@@ -917,7 +924,16 @@ export function FileBrowser({
           group: 1,
           run: () => setPersonFor(one),
         },
-      t.every((i) => roleOf(i) === "owner" && !i.shortcut) && {
+      t.every((i) => i.readOnly && i.kind === "file") && {
+        label: "Copy to My files",
+        icon: CopyIcon,
+        group: 1,
+        run: () =>
+          run(() => copyToMyFiles(t.map((i) => i.id)), {
+            text: `Copied ${label(t)} to My files.`,
+          }),
+      },
+      t.every((i) => roleOf(i) === "owner" && !i.shortcut && !i.readOnly) && {
         label: "Move to vault…",
         icon: LockKeyIcon,
         menuOnly: true,
@@ -982,7 +998,8 @@ export function FileBrowser({
         },
       one?.kind === "folder" &&
         roleOf(one) === "owner" &&
-        !one.shortcut && {
+        !one.shortcut &&
+        !one.readOnly && {
           label: "Restore to a point in time…",
           icon: ClockCounterClockwiseIcon,
           menuOnly: true,
@@ -992,6 +1009,7 @@ export function FileBrowser({
       s3On &&
         one?.kind === "folder" &&
         !one.shortcut &&
+        !one.readOnly &&
         (one.bucket
           ? {
               label: "Stop using as S3 bucket",
@@ -1286,7 +1304,7 @@ export function FileBrowser({
     const key = to.id ?? "root"
     // Your own root, or a folder you can edit. Breadcrumbs share the page's role.
     const tile = items.find((i) => i.id === to.id)
-    const ok = !to.id ? !shared : tile ? editable([tile]) : role !== "viewer"
+    const ok = !to.id ? !shared : tile ? editable([tile]) : role !== "viewer" && !inLibrary
     if (!canEdit || !ok) return {}
     return {
       "data-drop": dropId === key || undefined,
@@ -1388,9 +1406,17 @@ export function FileBrowser({
   function name(item: Item, inline = false) {
     return (
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="truncate text-sm font-medium" title={item.name}>
+        <span className={cn("truncate text-sm font-medium", item.offline && "text-muted-foreground")} title={item.name}>
           {item.name}
         </span>
+        {item.offline && (
+          <span
+            title="This file is no longer on the server's disk"
+            className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[11px] font-medium text-muted-foreground"
+          >
+            Offline
+          </span>
+        )}
         {inline && item.system && (
           <span className="shrink-0 rounded-full bg-brand/12 px-1.5 py-px text-[11px] font-medium text-foreground/70 max-sm:hidden">
             {SYSTEM[item.system].label}

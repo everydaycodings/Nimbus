@@ -1,6 +1,8 @@
 import { StorageMeter } from "@/components/storage-meter"
 import { StorageReport } from "@/components/storage-report"
+import { formatBytes } from "@/lib/file-rules"
 import { pageUserId } from "@/lib/files"
+import { libraryBytes } from "@/lib/libraries"
 import { report } from "@/lib/storage-report"
 
 export const metadata = { title: "Storage · Nimbus" }
@@ -13,6 +15,7 @@ export default async function StoragePage({
   const me = await pageUserId()
   const { folder } = await searchParams
   const r = await report(me, typeof folder === "string" ? folder : null)
+  const libs = await libraryBytes(me)
 
   return (
     <div className="flex max-w-4xl flex-col gap-6">
@@ -26,6 +29,11 @@ export default async function StoragePage({
       <div className="rounded-xl border bg-card px-2 py-3">
         <StorageMeter usage={r.usage} />
       </div>
+      {libs > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Libraries: {formatBytes(libs)} (on your server&apos;s disk, not counted)
+        </p>
+      )}
       <StorageReport report={r} base="/storage" />
     </div>
   )

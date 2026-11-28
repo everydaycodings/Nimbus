@@ -363,7 +363,7 @@ export function Browser({
   }
 
   // ---- FAB ----
-  const showFab = !top && !selecting && (source.kind === "files" || (source.kind === "folder" && (!!first || !!localKids) && role !== "viewer"))
+  const showFab = !top && !selecting && (source.kind === "files" || (source.kind === "folder" && (!!first || !!localKids) && role !== "viewer" && !first?.folder?.readOnly))
   const grown = useSharedValue(1)
   const lastY = useRef(0)
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {

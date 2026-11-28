@@ -47,6 +47,7 @@ import { deliver } from "@/lib/secrets/webhooks"
 import { runCapture, tick as archiveTick } from "@/lib/archive/run"
 import { failJob, finishConvert } from "@/lib/convert/store"
 import { notify } from "@/lib/notify"
+import { scanAll, purgeOfflineOld } from "@/lib/libraries"
 import { onVirusFound, purgeQuarantine } from "@/lib/scan"
 import { recheckWarned } from "@/lib/quota"
 import { removeObjects } from "@/lib/s3"
@@ -126,6 +127,8 @@ const jobs: Record<string, (data: never) => Promise<unknown>> = {
   "phone-backup-stale": alertStalePhones,
   "virus-found": onVirusFound,
   "av-purge": purgeQuarantine,
+  "library-nightly": scanAll,
+  "library-purge": purgeOfflineOld,
   "documents-remind": remindExpiring,
   email: (m: Message) => sendNow(m),
   "delete-keys": ({ keys }: { keys: string[] }) => removeObjects(keys),
