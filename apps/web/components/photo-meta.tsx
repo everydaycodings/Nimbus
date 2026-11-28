@@ -40,7 +40,7 @@ export function Stars({ value, onChange, disabled }: { value: number | null; onC
           }}
           className="grid size-7 place-items-center rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
         >
-          <StarIcon weight={n <= (value ?? 0) ? "fill" : "regular"} className={cn("size-4", n <= (value ?? 0) ? "text-amber-500" : "text-muted-foreground")} />
+          <StarIcon weight={n <= (value ?? 0) ? "fill" : "regular"} className={cn("size-4", n <= (value ?? 0) ? "text-foreground" : "text-muted-foreground")} />
         </button>
       ))}
     </div>

@@ -24,7 +24,7 @@ export function Stars({ value, onChange }: { value: number | null; onChange: (n:
           onPress={() => onChange(value === n ? 0 : n)}
           style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
         >
-          <Star size={26} weight={n <= (value ?? 0) ? "fill" : "regular"} color={n <= (value ?? 0) ? c.brand : c.mutedForeground} />
+          <Star size={26} weight={n <= (value ?? 0) ? "fill" : "regular"} color={n <= (value ?? 0) ? c.foreground : c.mutedForeground} />
         </Pressable>
       ))}
     </View>
