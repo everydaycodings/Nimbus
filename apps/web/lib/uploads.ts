@@ -1,5 +1,7 @@
 import "server-only"
 
+import { lookup } from "mime-types"
+
 import {
   and,
   desc,
@@ -500,7 +502,8 @@ export async function finishTusUpload(
     if (link?.maxFileBytes && size > link.maxFileBytes)
       return { error: `Files here can be up to ${formatBytes(link.maxFileBytes)}.` }
   }
-  const mime = meta.filetype || null
+  // Browsers send the type; the CLI and other tus clients may not, so fall back to the name.
+  const mime = meta.filetype || lookup(name) || null
   const version = {
     s3Key: key,
     size,
@@ -600,7 +603,7 @@ async function finishTransferUpload(
       transferId: token.x!,
       name: names.join("/"),
       size,
-      mime: meta.filetype || null,
+      mime: meta.filetype || lookup(names[names.length - 1]) || null,
       s3Key: key,
       uploadId,
     })

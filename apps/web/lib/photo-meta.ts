@@ -20,7 +20,8 @@ const RANKS = ["exif", "xmp", "sidecar", "user"]
 export async function applyMeta(sql: postgres.Sql, versionId: string, meta: PhotoMeta, source: MetaSource) {
   const rank = sql`array_position(${RANKS}::text[], ${source}::text)`
   const may = (col: string) => sql`coalesce(array_position(${RANKS}::text[], ${sql(col)}), 0) <= ${rank}`
-  const taken = meta.takenAt ?? null
+  // As text: the app passes drizzle's client, which doesn't serialize Date values (the worker's does).
+  const taken = meta.takenAt ? meta.takenAt.toISOString() : null
   const gps = meta.lat != null && meta.lng != null
   const rating = meta.rating != null && meta.rating >= 1 && meta.rating <= 5 ? meta.rating : null
   await sql`update file_versions set
