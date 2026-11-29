@@ -352,6 +352,12 @@ func login(flags map[string]string) error {
 			if len(j.Scopes) > 0 {
 				fmt.Printf("Access: %s.\n", strings.Join(j.Scopes, ", "))
 			}
+			// docker keeps its own password, so sign it in too (CONTRACT.md "Sign-in"); this never fails the sign-in.
+			if _, err := exec.LookPath("docker"); err == nil && has(j.Scopes, "registry") && flags["no-docker"] == "" {
+				if err := registryLogin(ctx{c.server, j.Token}, map[string]string{}, false); err != nil {
+					fmt.Fprintf(os.Stderr, "nimbus: docker isn't signed in to the registry: %s Run `nimbus registry login` to try again.\n", errText(err))
+				}
+			}
 			return nil
 		default:
 			return failf(1, "Sign-in code expired. Try again.")
@@ -364,7 +370,24 @@ func logout() error {
 	var cfg config
 	readJSON(filepath.Join(configDir(), "config.json"), &cfg)
 	if cfg.Token != "" && cfg.Server != "" {
-		_, _, _, _ = call(ctx{cfg.Server, cfg.Token}, "POST", "/auth/logout", nil, true, nil) // best effort
+		// Best effort, docker's registry token first.
+		c := ctx{cfg.Server, cfg.Token}
+		host, _ := os.Hostname()
+		var out struct {
+			Revoked  int
+			Registry string
+		}
+		if _, err := rcall(c, "DELETE", "/login?host="+url.QueryEscape(host), nil, &out); err == nil && out.Registry != "" {
+			for _, t := range []string{"docker", "podman"} {
+				if p, err := exec.LookPath(t); err == nil {
+					_ = exec.Command(p, "logout", out.Registry).Run()
+				}
+			}
+			if out.Revoked > 0 {
+				fmt.Printf("logged out of %s\n", out.Registry)
+			}
+		}
+		_, _, _, _ = call(c, "POST", "/auth/logout", nil, true, nil)
 	}
 	if err := saveConfig(config{Server: cfg.Server}); err != nil {
 		return err

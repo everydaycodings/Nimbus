@@ -176,6 +176,10 @@ async function login(flags: Record<string, string>) {
     saveConfig({ server: c.server, token: j.token })
     console.log(`Signed in${j.user?.email ? ` as ${j.user.email}` : ""}.`)
     if (j.scopes?.length) console.log(`Access: ${j.scopes.join(", ")}.`)
+    // docker keeps its own password, so sign it in too (CONTRACT.md "Sign-in"); this never fails the sign-in.
+    if (j.scopes?.includes("registry") && !flags["no-docker"] && have("docker"))
+      await registryLogin({ server: c.server, token: j.token }, {}).catch((e) =>
+        console.error(`nimbus: docker isn't signed in to the registry: ${(e as Error).message} Run \`nimbus registry login\` to try again.`))
     return
   }
   throw new Fail("Sign-in code expired. Try again.")
@@ -184,8 +188,12 @@ async function login(flags: Record<string, string>) {
 async function logout() {
   const cfg = readJson<Config>(configFile())
   if (cfg.token && cfg.server) {
-    // Best effort: still forget the token locally if the server is down.
-    await call({ server: cfg.server, token: cfg.token }, "POST", "/auth/logout").catch(() => {})
+    // Best effort: still forget the token locally if the server is down. docker's registry token goes first.
+    const c = { server: cfg.server, token: cfg.token }
+    const r = await rapi(c, "DELETE", `/login?host=${enc(hostname())}`).catch(() => null)
+    if (r?.registry) for (const tool of ["docker", "podman"].filter(have)) spawnSync(tool, ["logout", r.registry], { stdio: "ignore" })
+    if (r?.revoked > 0) console.log(`logged out of ${r.registry}`)
+    await call(c, "POST", "/auth/logout").catch(() => {})
   }
   saveConfig({ server: cfg.server })
   console.log("Signed out.")
@@ -2291,8 +2299,8 @@ const HELP_PAGES: Record<string, string> = {
   "init": "usage: nimbus init --project P [--env E] [--path /]\n\nWrite .nimbus.json so commands in this folder use that project and environment.\n",
   "kms": "usage: nimbus kms encrypt|decrypt|sign|verify --key K [--project P] [--in FILE | --text S | stdin]\n                  [--context S] [--signature SIG (verify)] [--out FILE]\n       nimbus kms keys [--project P]\n\nEncrypt, decrypt, sign and verify with the project's keys.\n",
   "link": "usage: nimbus link <remote> [--name L] [--password[=PW]] [--expires 7d] [--no-download] [--request]\n       nimbus link list <remote>\n       nimbus link revoke ID|URL\n       nimbus link log ID [--limit N]\n\nPublic link to a file or folder (--request: a file request on a folder).\n",
-  "login": "usage: nimbus login [--server URL]\n\nSign in this computer. Opens a code to approve in your browser; the sign-in\nasks for Files, Secrets, Buckets and Registry and keeps what the server grants.\n\n  --server URL   the Nimbus server (saved for later commands)\n\nExample:\n  nimbus login --server https://nimbus.example.com\n",
-  "logout": "usage: nimbus logout\n\nSign out this computer and revoke its sign-in.\n",
+  "login": "usage: nimbus login [--server URL] [--no-docker]\n\nSign in this computer. Opens a code to approve in your browser; the sign-in\nasks for Files, Secrets, Buckets and Registry and keeps what the server grants.\nWith Registry access and docker installed, it also signs docker (and podman)\nin to your Nimbus registry, as 'nimbus registry login' does.\n\n  --server URL   the Nimbus server (saved for later commands)\n  --no-docker    don't sign docker in\n\nExample:\n  nimbus login --server https://nimbus.example.com\n",
+  "logout": "usage: nimbus logout\n\nSign out this computer and revoke its sign-in. Also signs docker and podman\nout of your Nimbus registry and revokes this computer's registry token.\n",
   "ls": "usage: nimbus ls [remote] [-b] [--json]\n\nList a folder (default: My files).\n",
   "mkdir": "usage: nimbus mkdir <remote>\n\nMake a folder, and its parents.\n",
   "mv": "usage: nimbus mv <src> <dst>\n\nMove or rename a file or folder.\n",
@@ -2301,7 +2309,7 @@ const HELP_PAGES: Record<string, string> = {
   "registry-build": "usage: nimbus registry build DIR -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile]\n                             [--platform linux/amd64[,linux/arm64]] [--build-arg K=V] [--token NMCR...]\n\nBuild an image on the server from a local folder and follow the log.\n.dockerignore is honoured. Uses your nimbus login, or a registry push token\n(--token or NIMBUS_REGISTRY_TOKEN) for CI.\n",
   "registry-builds": "usage: nimbus registry builds [REPO] [--limit N] [--json]\n       nimbus registry builds info ID\n       nimbus registry builds logs ID [--follow]\n       nimbus registry builds cancel ID\n       nimbus registry builds rerun ID\n",
   "registry-cleanup": "usage: nimbus registry cleanup REPO [--json]\n       nimbus registry cleanup REPO set [--keep-last N] [--untagged-days N] [--not-pulled-days N]\n                                        [--keep-pattern P] [--delete-pattern P]\n       nimbus registry cleanup REPO set --inherit\n       nimbus registry cleanup REPO --preview\n       nimbus registry cleanup REPO --run [--yes]\n",
-  "registry-login": "usage: nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]\n       nimbus registry logout\n\nMake a registry token for this computer and sign docker (and podman, when it\nis installed) in to your Nimbus registry. Running it again replaces this\ncomputer's token. The token shows under Registry > Access.\n\n  --read-only   pull only (default: push and pull)\n  --expires     default 90d\n  --no-docker   just print the token and registry host\n\nExample:\n  nimbus registry login && docker push registry.example.com/me/app:1.0\n",
+  "registry-login": "usage: nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]\n       nimbus registry logout\n\nMake a registry token for this computer and sign docker (and podman, when it\nis installed) in to your Nimbus registry. Running it again replaces this\ncomputer's token. The token shows under Registry > Access. 'nimbus login'\nalready does this with the defaults; use this to change them.\n\n  --read-only   pull only (default: push and pull)\n  --expires     default 90d\n  --no-docker   just print the token and registry host\n\nExample:\n  nimbus registry login --read-only --expires 30d\n",
   "registry-scan": "usage: nimbus registry scan REPO:TAG [--json]\n       nimbus registry scan REPO:TAG --rescan\n       nimbus registry scan REPO --all [--json]\n\nVulnerability findings for an image (needs scanning on for this server).\n",
   "registry-tags": "usage: nimbus registry tags REPO [-b] [--json]\n       nimbus registry tags rm REPO:TAG... [--yes]\n\nList tags with size, platforms and scan results, or delete tags (immutable\ntags are skipped).\n",
   "registry-tokens": "usage: nimbus registry tokens [ls] [--json]\n       nimbus registry tokens create NAME [--access pull|push|delete] [--repo REPO]...\n                                          [--expires 30d|90d|365d|never]\n       nimbus registry tokens revoke ID... [--yes]\n\nRegistry tokens for docker login, CI and Kubernetes. Default: pull, all\nrepositories, 90 days. The token is shown once.\n",

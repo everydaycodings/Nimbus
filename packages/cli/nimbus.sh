@@ -262,12 +262,15 @@ Public link to a file or folder (--request: a file request on a folder).
 NIMBUS_HELP_EOF
       ;;
     login) cat <<'NIMBUS_HELP_EOF'
-usage: nimbus login [--server URL]
+usage: nimbus login [--server URL] [--no-docker]
 
 Sign in this computer. Opens a code to approve in your browser; the sign-in
 asks for Files, Secrets, Buckets and Registry and keeps what the server grants.
+With Registry access and docker installed, it also signs docker (and podman)
+in to your Nimbus registry, as 'nimbus registry login' does.
 
   --server URL   the Nimbus server (saved for later commands)
+  --no-docker    don't sign docker in
 
 Example:
   nimbus login --server https://nimbus.example.com
@@ -276,7 +279,8 @@ NIMBUS_HELP_EOF
     logout) cat <<'NIMBUS_HELP_EOF'
 usage: nimbus logout
 
-Sign out this computer and revoke its sign-in.
+Sign out this computer and revoke its sign-in. Also signs docker and podman
+out of your Nimbus registry and revokes this computer's registry token.
 NIMBUS_HELP_EOF
       ;;
     ls) cat <<'NIMBUS_HELP_EOF'
@@ -345,14 +349,15 @@ usage: nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-
 
 Make a registry token for this computer and sign docker (and podman, when it
 is installed) in to your Nimbus registry. Running it again replaces this
-computer's token. The token shows under Registry > Access.
+computer's token. The token shows under Registry > Access. 'nimbus login'
+already does this with the defaults; use this to change them.
 
   --read-only   pull only (default: push and pull)
   --expires     default 90d
   --no-docker   just print the token and registry host
 
 Example:
-  nimbus registry login && docker push registry.example.com/me/app:1.0
+  nimbus registry login --read-only --expires 30d
 NIMBUS_HELP_EOF
       ;;
     registry-scan) cat <<'NIMBUS_HELP_EOF'

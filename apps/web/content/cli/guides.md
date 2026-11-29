@@ -255,7 +255,7 @@ Without another tool, `nimbus s3 sync /srv/www s3://server-backups/www --delete`
 ## Push images with docker
 
 ```bash
-nimbus registry login                       # signs docker (and podman) in; the token lasts 90 days
+nimbus login                                # also signs docker (and podman) in; the token lasts 90 days
 docker tag api:dev registry.example.com/me/api:1.4
 docker push registry.example.com/me/api:1.4
 nimbus registry tags me/api

@@ -1,9 +1,12 @@
-usage: nimbus login [--server URL]
+usage: nimbus login [--server URL] [--no-docker]
 
 Sign in this computer. Opens a code to approve in your browser; the sign-in
 asks for Files, Secrets, Buckets and Registry and keeps what the server grants.
+With Registry access and docker installed, it also signs docker (and podman)
+in to your Nimbus registry, as 'nimbus registry login' does.
 
   --server URL   the Nimbus server (saved for later commands)
+  --no-docker    don't sign docker in
 
 Example:
   nimbus login --server https://nimbus.example.com

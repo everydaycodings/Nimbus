@@ -259,7 +259,11 @@ func registryCmd(flags map[string]string, pos []string) error {
 		return err
 	}
 	if sub == "login" || sub == "logout" {
-		return registryLogin(flags, sub == "logout")
+		c, err := getCtx(flags)
+		if err != nil {
+			return err
+		}
+		return registryLogin(c, flags, sub == "logout")
 	}
 	c, err := getCtx(flags)
 	if err != nil {
@@ -850,11 +854,7 @@ func (r *reg) tokens() error {
 	return failf(2, "Unknown subcommand %s. Run 'nimbus help registry tokens'.", sub)
 }
 
-func registryLogin(flags map[string]string, logout bool) error {
-	c, err := getCtx(flags)
-	if err != nil {
-		return err
-	}
+func registryLogin(c ctx, flags map[string]string, logout bool) error {
 	host, _ := os.Hostname()
 	if logout {
 		var out struct {

@@ -370,7 +370,7 @@ nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]
 nimbus registry logout
 ```
 
-`registry login` makes a registry token for this computer and signs docker in to your Nimbus registry, and podman too when it's installed. By default the token can push and pull and lasts 90 days. Running it again replaces the old token. The token shows on the Registry page under Access.
+`nimbus login` already signs docker in to your Nimbus registry, and podman too when it's installed, so `docker push` works right after you sign in. It makes a registry token for this computer that can push and pull and lasts 90 days. The token shows on the Registry page under Access. `nimbus login --no-docker` skips this, and `nimbus logout` signs docker out again. `registry login` does the same step on its own, so you can change it (`--read-only`, `--expires`) or retry it. Running it again replaces the old token.
 
 ### Repositories and tags
 
@@ -429,7 +429,7 @@ nimbus registry webhooks me/api add https://ci.example.com/hook --events push,sc
 ### login, logout, whoami, update, uninstall
 
 ```bash
-nimbus login [--server URL]
+nimbus login [--server URL] [--no-docker]
 nimbus logout
 nimbus whoami [--json]
 nimbus update

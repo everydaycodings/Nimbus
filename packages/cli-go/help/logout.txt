@@ -1,3 +1,4 @@
 usage: nimbus logout
 
-Sign out this computer and revoke its sign-in.
+Sign out this computer and revoke its sign-in. Also signs docker and podman
+out of your Nimbus registry and revokes this computer's registry token.
