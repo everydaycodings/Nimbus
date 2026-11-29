@@ -1,0 +1,6 @@
+usage: nimbus registry build DIR -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile]
+                             [--platform linux/amd64[,linux/arm64]] [--build-arg K=V] [--token NMCR...]
+
+Build an image on the server from a local folder and follow the log.
+.dockerignore is honoured. Uses your nimbus login, or a registry push token
+(--token or NIMBUS_REGISTRY_TOKEN) for CI.

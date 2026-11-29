@@ -1,0 +1,5 @@
+usage: nimbus buckets rm NAME [--yes]
+       nimbus buckets rm s3://BUCKET/KEY [--recursive] [--yes]
+
+With a bucket name, stop using it as a bucket (its files stay in My files).
+With an s3:// path, move the object (or with --recursive, the prefix) to the trash.

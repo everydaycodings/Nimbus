@@ -1,0 +1,3 @@
+usage: nimbus quota [-b] [--json]
+
+Storage used, by kind, and registry usage.

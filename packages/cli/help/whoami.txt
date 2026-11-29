@@ -1,0 +1,7 @@
+usage: nimbus whoami [--json]
+
+Show who you are signed in as, the server and CLI versions, what this sign-in
+can do (files, secrets, buckets, registry, with the reason when one is
+missing) and your usage.
+
+  --json   the same as JSON

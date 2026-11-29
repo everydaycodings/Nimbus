@@ -1,0 +1,6 @@
+usage: nimbus webhooks [list] --env E
+       nimbus webhooks add URL --env E
+       nimbus webhooks remove ID --env E
+       nimbus webhooks test ID --env E
+
+Webhooks called when an environment's secrets change.

@@ -1,0 +1,3 @@
+usage: nimbus cat <remote> [--version vN]
+
+Print a file to stdout.

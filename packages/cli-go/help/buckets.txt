@@ -1,0 +1,34 @@
+usage: nimbus buckets <subcommand> [<args>] [--json]
+       nimbus s3 <subcommand> ...        (the same command)
+
+Buckets
+  ls                          list your buckets and ones shared with you
+  create NAME [--quiet]       make a new bucket
+  mark PATH --name NAME       use a folder in My files as a bucket
+  rm NAME [--yes]             stop using it as a bucket (files stay)
+  rename OLD NEW              rename a bucket
+  info NAME                   size, objects, settings
+  quiet NAME on|off           turn request logging off or on
+
+Settings
+  quota NAME SIZE|off         e.g. 5GB
+  cors NAME FILE.json|-|--clear|--show
+  lifecycle NAME FILE.json|-|--clear|--show
+  public NAME on|off [--new-url]
+
+Metrics
+  metrics NAME [--range 24h|7d|30d|1y]
+  activity NAME [--limit N] [--errors] [--follow]
+
+Access keys
+  keys ls | create | rotate | disable | enable | revoke | info
+
+Objects
+  ls s3://BUCKET[/PREFIX] [--recursive]
+  cp SRC DST [--recursive]    one side local, the other s3://
+  sync SRC DST [--delete] [--dry-run] [--exclude PAT]
+  rm s3://BUCKET/KEY [--recursive] [--yes]
+  presign s3://BUCKET/KEY [--expires 1h]
+
+Sign in with nimbus login. Deleted objects go to the trash.
+Run 'nimbus help buckets <subcommand>' for details.

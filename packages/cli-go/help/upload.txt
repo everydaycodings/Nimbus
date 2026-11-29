@@ -1,0 +1,12 @@
+usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
+       nimbus upload - --name NAME [--to DIR]
+
+Resumable, parallel (default 4); skips files the server already has (SHA-256)
+and keeps folders. "-" reads stdin.
+
+  --to DIR            remote folder (default: My files)
+  --photos            put them in Camera/YYYY/MM
+  --album-per-folder  one album per local folder
+  --takeout           read Google Takeout .json sidecars
+  -j N, --jobs N      parallel uploads
+  --on-conflict rename|version

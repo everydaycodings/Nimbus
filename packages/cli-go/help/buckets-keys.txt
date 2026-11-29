@@ -1,0 +1,20 @@
+usage: nimbus buckets keys ls
+       nimbus buckets keys create [--bucket NAME]... [--all] [--read-only | --perms list,read,write,delete]
+                                  [--prefix P] [--ip CIDR]... [--expires 30d|12h|YYYY-MM-DD|never] [--name N]
+                                  [--env | --aws-profile NAME] [--save-to-secret PROJECT/ENV]
+       nimbus buckets keys rotate ID [--grace 0|1h|24h|7d] [--yes] [--env | --aws-profile NAME]
+       nimbus buckets keys disable|enable ID
+       nimbus buckets keys revoke ID [--yes]
+       nimbus buckets keys info ID
+
+S3 access keys for aws cli, rclone, restic, boto3 and friends. The secret is
+shown once. ID is the id (or its first 4+ characters), the NMS3... access key
+id or the key's name.
+
+  --env              print AWS_* lines for a .env file
+  --aws-profile NAME print a ~/.aws/credentials block
+  --save-to-secret   also save it in Secrets (PROJECT/ENV)
+  --grace            how long the old secret keeps working after a rotate
+
+Example:
+  nimbus buckets keys create --bucket backups --perms list,read,write --env >> .env

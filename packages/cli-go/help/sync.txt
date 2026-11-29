@@ -1,0 +1,16 @@
+usage: nimbus sync <local dir> <remote dir> [--dry-run] [--exclude P] [--force]
+       nimbus sync <local dir> <remote dir> --two-way [--device NAME] [--force]
+       nimbus sync add <local dir> <remote dir> [--two-way] [--name N] [--exclude P] [--device D]
+       nimbus sync list | status | remove NAME | [NAME]
+       nimbus sync [NAME | <local dir> <remote dir> [--two-way]] --watch
+       nimbus sync service install|uninstall|status
+
+One-way by default: remote extras go to the trash, never deleted for good (the
+whole of My files, "/", only with --force). --two-way copies changes both ways;
+a file changed on both sides keeps both (name (conflict, DEVICE).ext); a big
+delete stops unless --force. Ignores: built-ins, .nimbusignore, --exclude.
+
+  add       save a pair          list     saved pairs
+  status    pairs and service    remove   forget a pair
+  --watch   keep syncing (local changes, server changes, every 10 min)
+  service   run "sync --watch" for all saved pairs at login

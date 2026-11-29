@@ -1,0 +1,5 @@
+usage: nimbus share ["TEXT" | stdin] [--expires 1d] [--views 1] [--password[=PW]] [--label L]
+       nimbus share list
+       nimbus share revoke ID
+
+One-time link (1h-30d, 1-100 views); a bare --password makes one up.

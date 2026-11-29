@@ -1,0 +1,5 @@
+usage: nimbus kms encrypt|decrypt|sign|verify --key K [--project P] [--in FILE | --text S | stdin]
+                  [--context S] [--signature SIG (verify)] [--out FILE]
+       nimbus kms keys [--project P]
+
+Encrypt, decrypt, sign and verify with the project's keys.

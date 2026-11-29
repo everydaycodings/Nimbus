@@ -1,0 +1,46 @@
+usage: nimbus registry <subcommand> [<args>] [--json]
+
+Sign in for docker
+  login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]
+  logout
+
+Repositories (REPO is NAMESPACE/NAME)
+  claim NAME                  pick your registry name
+  ls                          yours and your orgs'
+  create REPO [--public] [--description TEXT]
+  info REPO
+  rm REPO [--yes]             to the trash for 7 days
+  rename REPO NEW             the old name works for 30 days
+  archive | unarchive REPO
+  visibility REPO public|private
+  description REPO TEXT
+  readme REPO [FILE|-]        show, or set from a file
+  block-critical REPO on|off
+
+Tags
+  tags REPO
+  tags rm REPO:TAG... [--yes]
+  immutable REPO [PATTERN... | --clear]
+
+Tokens and access
+  tokens [ls] | create NAME | revoke ID...
+  access REPO [add EMAIL ROLE | rm EMAIL | team TEAM ROLE|none]
+  orgs [ls] | orgs members ORG [add EMAIL ROLE | rm EMAIL]
+
+Builds
+  build DIR -t REPO[:TAG] [-f Dockerfile] [--platform P] [--build-arg K=V]
+  builds [REPO] [--limit N] | builds info|logs|cancel|rerun ID
+  triggers REPO | triggers run REPO [RULE] [--branch B | --tag T]
+
+Scans
+  scan REPO:TAG [--rescan] | scan REPO --all
+  sbom REPO:TAG [--format table|csv|spdx-json]
+
+Trash and cleanup
+  trash [ls] | trash restore ID [--as NAME] | trash rm ID... | trash empty
+  cleanup REPO [set ... | --inherit | --preview | --run]
+
+Webhooks
+  webhooks REPO|NAMESPACE [add URL | rm ID | enable ID | disable ID | test ID | log ID]
+
+Run 'nimbus help registry <subcommand>' for details.

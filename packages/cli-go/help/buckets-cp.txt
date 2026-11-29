@@ -1,0 +1,9 @@
+usage: nimbus buckets cp SRC DST [--recursive]
+
+Copy between this computer and a bucket. One side is local, the other
+s3://BUCKET/KEY. A key that exists gets a new version.
+
+Examples:
+  nimbus s3 cp backup.tar.gz s3://backups/2026/
+  nimbus s3 cp s3://backups/2026/backup.tar.gz .
+  nimbus s3 cp ./site s3://www --recursive

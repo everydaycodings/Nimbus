@@ -1,0 +1,5 @@
+usage: nimbus registry builds [REPO] [--limit N] [--json]
+       nimbus registry builds info ID
+       nimbus registry builds logs ID [--follow]
+       nimbus registry builds cancel ID
+       nimbus registry builds rerun ID

@@ -1,0 +1,6 @@
+usage: nimbus registry cleanup REPO [--json]
+       nimbus registry cleanup REPO set [--keep-last N] [--untagged-days N] [--not-pulled-days N]
+                                        [--keep-pattern P] [--delete-pattern P]
+       nimbus registry cleanup REPO set --inherit
+       nimbus registry cleanup REPO --preview
+       nimbus registry cleanup REPO --run [--yes]

@@ -1,0 +1,7 @@
+usage: nimbus run [--env E] [--path /] -- <cmd...>
+
+Run a command with the environment's secrets as environment variables.
+Exits with the command's code.
+
+Example:
+  nimbus run --env prod -- node server.js

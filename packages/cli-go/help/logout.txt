@@ -1,0 +1,3 @@
+usage: nimbus logout
+
+Sign out this computer and revoke its sign-in.

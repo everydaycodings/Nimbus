@@ -1,0 +1,5 @@
+usage: nimbus uninstall [--yes]
+
+Sign out, remove the config folder and remove nimbus from this computer.
+
+  --yes   don't ask first

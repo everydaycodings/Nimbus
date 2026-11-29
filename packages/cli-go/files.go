@@ -37,10 +37,15 @@ type meta struct {
 }
 type job struct {
 	local, remote, sha, album, token string
+	label                            string // what is printed for it, when not remote (s3://BUCKET/KEY)
+	parent                           string // a bucket's folder id: the key is under it
 	size                             int64
 	meta                             *meta
 	noResume                         bool // transfers: the token is new every time, so no tus URL is kept
 }
+
+func (j *job) name() string { return first(j.label, j.remote) }
+
 type rnode struct {
 	ID   *string `json:"id"`
 	Kind string  `json:"kind"`
@@ -534,7 +539,7 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 		mu.Lock()
 		cnt.failed++
 		mu.Unlock()
-		fmt.Printf("failed %s: %s\n", j.remote, msg)
+		fmt.Printf("failed %s: %s\n", j.name(), msg)
 	}
 	var unhashed []*job
 	for _, j := range all {
@@ -545,7 +550,7 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 	forEach(unhashed, n, func(j *job) {
 		sha, err := sha256File(j.local)
 		if err != nil {
-			failJob(j, err.Error())
+			failJob(j, "couldn't read the file")
 			return
 		}
 		j.sha = sha
@@ -571,7 +576,7 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 			for k, j := range chunk {
 				if k < len(r.Matches) && string(r.Matches[k]) != "null" {
 					cnt.skipped++
-					fmt.Printf("skipped %s (already uploaded)\n", j.remote)
+					fmt.Printf("skipped %s (already uploaded)\n", j.name())
 				} else {
 					keep = append(keep, j)
 				}
@@ -587,6 +592,9 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 			entries[k] = map[string]any{"path": j.remote, "size": j.size}
 		}
 		body := map[string]any{"parentId": nil, "entries": entries}
+		if chunk[0].parent != "" {
+			body["parentId"] = chunk[0].parent
+		}
 		if photos {
 			body["purpose"] = "camera"
 		}
@@ -643,7 +651,7 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 		if err != nil {
 			failJob(j, err.Error())
 		} else {
-			fmt.Printf("uploaded %s (%d)\n", j.remote, j.size)
+			fmt.Printf("uploaded %s (%d)\n", j.name(), j.size)
 		}
 		if isTTY() {
 			fmt.Fprintf(os.Stderr, "\r%d/%d files, %.1f MB sent   ", d, len(todo), float64(s)/1048576)
@@ -656,7 +664,7 @@ func uploadAll(c ctx, all []*job, n int, skip, photos bool, conflict string) (co
 }
 
 func sendOne(c ctx, tus string, j *job, conflict string, onBytes func(int64)) error {
-	sum := sha256.Sum256([]byte(c.server + "\n" + j.remote + "\n" + j.sha))
+	sum := sha256.Sum256([]byte(c.server + "\n" + j.parent + j.remote + "\n" + j.sha))
 	state := filepath.Join(configDir(), "uploads", hex.EncodeToString(sum[:]))
 	if j.noResume {
 		state = ""
@@ -837,7 +845,7 @@ func uploadCmd(flags map[string]string, pos []string) error {
 	}
 	fmt.Printf("%d uploaded, %d skipped, %d failed\n", n.uploaded, n.skipped, n.failed)
 	if n.failed > 0 {
-		return failf(1, "%d files failed", n.failed)
+		return fail{"", 1}
 	}
 	return nil
 }
@@ -1032,7 +1040,7 @@ func downloadCmd(flags map[string]string, pos []string) error {
 		}
 	}
 	if failed > 0 {
-		return failf(1, "%d files failed", failed)
+		return fail{"", 1}
 	}
 	return nil
 }
@@ -1260,7 +1268,7 @@ func syncOneWay(c ctx, p pairSpec, flags map[string]string) (int, error) {
 		sha, err := sha256File(j.local)
 		if err != nil {
 			hashMu.Lock()
-			hashErr = err
+			hashErr = failf(1, "Can't read %s. Nothing was changed.", j.local)
 			hashMu.Unlock()
 			return
 		}
@@ -1347,7 +1355,7 @@ func syncOneWay(c ctx, p pairSpec, flags map[string]string) (int, error) {
 	}
 	fmt.Printf("%d uploaded, %d trashed, %d failed\n", n.uploaded, len(trash), n.failed)
 	if n.failed > 0 {
-		return n.failed, failf(1, "%d files failed", n.failed)
+		return n.failed, fail{"", 1}
 	}
 	return 0, nil
 }

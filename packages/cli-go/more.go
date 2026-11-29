@@ -36,7 +36,7 @@ func printJSON(v any) {
 
 func stdinTTY() bool {
 	st, err := os.Stdin.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	return err == nil && st.Mode()&os.ModeCharDevice != 0 && isConsole(st)
 }
 
 // confirm asks on stderr before something that deletes for good. Without a terminal it needs --yes.

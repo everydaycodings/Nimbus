@@ -1,0 +1,13 @@
+usage: nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]
+       nimbus registry logout
+
+Make a registry token for this computer and sign docker (and podman, when it
+is installed) in to your Nimbus registry. Running it again replaces this
+computer's token. The token shows under Registry > Access.
+
+  --read-only   pull only (default: push and pull)
+  --expires     default 90d
+  --no-docker   just print the token and registry host
+
+Example:
+  nimbus registry login && docker push registry.example.com/me/app:1.0

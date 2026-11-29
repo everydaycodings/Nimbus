@@ -1,0 +1,3 @@
+usage: nimbus agent --out FILE [--on-change CMD] [--interval SECONDS] [--format F] [--once]
+
+Keep FILE up to date with the environment's secrets; run CMD after each change.

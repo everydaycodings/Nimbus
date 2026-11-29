@@ -171,15 +171,18 @@ func registryBuild(argv []string) error {
 			return failf(2, "All -t options must name the same repository.")
 		}
 	}
-	token := first(o.token, os.Getenv("NIMBUS_REGISTRY_TOKEN"))
-	if token == "" {
-		return failf(4, "A registry push token is needed: --token NMCR... or NIMBUS_REGISTRY_TOKEN.")
-	}
 	var cfg config
 	readJSON(filepath.Join(configDir(), "config.json"), &cfg)
 	server := strings.TrimRight(first(o.server, os.Getenv("NIMBUS_SERVER"), cfg.Server), "/")
 	if server == "" {
 		return failf(2, "No server. Set NIMBUS_SERVER or --server URL.")
+	}
+	token := first(o.token, os.Getenv("NIMBUS_REGISTRY_TOKEN"), os.Getenv("NIMBUS_TOKEN"))
+	if token == "" && strings.TrimRight(cfg.Server, "/") == server { // the nimbus login token, only to its own server
+		token = cfg.Token
+	}
+	if token == "" {
+		return failf(4, "A registry push token is needed: --token NMCR... or NIMBUS_REGISTRY_TOKEN.")
 	}
 	files, err := buildFiles(o.dir, file)
 	if err != nil {
@@ -213,46 +216,59 @@ func registryBuild(argv []string) error {
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	var made struct {
-		ID    string
-		Error struct{ Message string }
+		ID      string
+		Error   json.RawMessage
+		Message string
 	}
 	_ = json.Unmarshal(b, &made)
 	if res.StatusCode >= 300 || made.ID == "" {
-		code := 1
-		if res.StatusCode == 401 {
+		code, msg, kind := 1, made.Message, ""
+		if json.Unmarshal(made.Error, &kind) != nil { // {error: {code, message}}
+			var o struct{ Code, Message string }
+			_ = json.Unmarshal(made.Error, &o)
+			msg, kind = first(o.Message, msg), o.Code
+		}
+		if res.StatusCode == 401 || kind == "no_scope" {
 			code = 4
 		}
-		return failf(code, "%d: %s", res.StatusCode, first(made.Error.Message, http.StatusText(res.StatusCode)))
+		return failf(code, "%d: %s", res.StatusCode, first(msg, http.StatusText(res.StatusCode)))
 	}
 	fmt.Fprintf(os.Stderr, "Build %s started.\n", made.ID)
 
-	// Follow the log; after a drop, carry on after the last line.
+	status, reason, err := followLoop(server, token, made.ID)
+	if err != nil {
+		return err
+	}
+	if status == "success" {
+		var ts []string
+		for _, n := range names {
+			ts = append(ts, repo+":"+n.tag)
+		}
+		fmt.Fprintf(os.Stderr, "Built %s.\n", strings.Join(ts, ", "))
+		return nil
+	}
+	msg := "Build " + status
+	if reason != "" {
+		msg += ": " + reason
+	}
+	fmt.Fprintln(os.Stderr, msg)
+	return fail{"", 1}
+}
+
+// followLoop follows the log; after a drop, carries on after the last line. Returns the final status and reason.
+func followLoop(server, token, id string) (status, reason string, err error) {
 	seq := -1
-	status, reason := "", ""
 	for attempt := 0; attempt < 20; attempt++ {
-		done, err := followBuild(server, token, made.ID, &seq, &status, &reason)
+		done, err := followBuild(server, token, id, &seq, &status, &reason)
 		if f, ok := err.(fail); ok {
-			return f
+			return "", "", f
 		}
 		if done {
-			if status == "success" {
-				var ts []string
-				for _, n := range names {
-					ts = append(ts, repo+":"+n.tag)
-				}
-				fmt.Fprintf(os.Stderr, "Built %s.\n", strings.Join(ts, ", "))
-				return nil
-			}
-			msg := "Build " + status
-			if reason != "" {
-				msg += ": " + reason
-			}
-			fmt.Fprintln(os.Stderr, msg)
-			return fail{"", 1}
+			return status, reason, nil
 		}
 		time.Sleep(2 * time.Second)
 	}
-	return failf(1, "Lost the connection to the server. Check the build in the web app.")
+	return "", "", failf(1, "Lost the connection to the server. Check the build in the web app.")
 }
 
 // followBuild reads one connection's worth of events. done: the `end` event came. A fail is final.
@@ -280,6 +296,24 @@ func followBuild(server, token, id string, seq *int, status, reason *string) (bo
 		return false, failf(4, "401: could not follow the build.")
 	}
 	if res.StatusCode != 200 {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+		var e struct {
+			Error   json.RawMessage
+			Message string
+		}
+		_ = json.Unmarshal(b, &e)
+		msg, code := e.Message, ""
+		if json.Unmarshal(e.Error, &code) != nil {
+			var o struct{ Code, Message string }
+			_ = json.Unmarshal(e.Error, &o)
+			msg, code = first(o.Message, msg), o.Code
+		}
+		if code == "no_scope" {
+			return false, failf(4, "%s", msg)
+		}
+		if msg != "" {
+			return false, failf(1, "%d: %s", res.StatusCode, msg)
+		}
 		return false, failf(1, "%d: could not follow the build.", res.StatusCode)
 	}
 	rd := bufio.NewReaderSize(res.Body, 1<<20)

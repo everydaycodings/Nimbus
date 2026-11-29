@@ -1,0 +1,11 @@
+usage: nimbus buckets sync SRC DST [--delete] [--dry-run] [--exclude PAT]...
+
+One-way: copy what is new or changed from SRC to DST, local to bucket or
+bucket to local. For two-way sync use 'nimbus sync'.
+
+  --delete    also remove what is only in DST (bucket side: to the trash)
+  --dry-run   show what would happen
+  --exclude   skip matching paths (repeatable)
+
+Example:
+  nimbus s3 sync ./photos s3://photos --delete --dry-run

@@ -1,0 +1,5 @@
+usage: nimbus registry tags REPO [-b] [--json]
+       nimbus registry tags rm REPO:TAG... [--yes]
+
+List tags with size, platforms and scan results, or delete tags (immutable
+tags are skipped).

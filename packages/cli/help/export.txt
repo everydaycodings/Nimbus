@@ -1,0 +1,3 @@
+usage: nimbus export [--format dotenv|json|yaml] [--project P --env E --path /]
+
+Print secrets. dotenv lines are sorted and safe to source.

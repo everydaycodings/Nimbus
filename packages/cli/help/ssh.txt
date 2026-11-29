@@ -1,0 +1,3 @@
+usage: nimbus ssh cert --project P --principal deploy[,root] [--ttl HOURS] [--key PUBKEY_FILE] [--out FILE]
+
+Ask the project's SSH CA for a 1-8 hour certificate (no --key: a new key pair).

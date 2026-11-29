@@ -1,0 +1,3 @@
+usage: nimbus download <remote> [local] [--version vN]
+
+Resumable; a folder comes down whole.

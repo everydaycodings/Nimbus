@@ -1,0 +1,3 @@
+usage: nimbus mv <src> <dst>
+
+Move or rename a file or folder.

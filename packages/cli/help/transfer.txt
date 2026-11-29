@@ -1,0 +1,7 @@
+usage: nimbus transfer <paths...> [--remote] [--to a@b,c@d] [--link] [--days N] [--password[=PW]]
+                       [--downloads N] [--title T] [--message M]
+       nimbus transfer list
+       nimbus transfer revoke ID
+       nimbus transfer log ID
+
+Send files to people by email or link.

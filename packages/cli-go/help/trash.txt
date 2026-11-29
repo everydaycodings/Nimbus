@@ -1,0 +1,6 @@
+usage: nimbus trash [list] [-b]
+       nimbus trash restore TARGET... | --all | --since 2d
+       nimbus trash rm TARGET... [--yes]
+       nimbus trash empty [--yes]
+
+List, restore or delete for good what is in the trash (never your Vault).

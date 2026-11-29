@@ -1,0 +1,5 @@
+usage: nimbus dynamic get NAME [--project P] [--ttl 1h] [--format env|json|url] [--prefix DB_]
+       nimbus dynamic list [--project P]
+       nimbus dynamic revoke LEASE_ID [--project P]
+
+Issue a short-lived database user on connection NAME (env lines by default).

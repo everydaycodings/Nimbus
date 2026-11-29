@@ -1,0 +1,6 @@
+usage: nimbus link <remote> [--name L] [--password[=PW]] [--expires 7d] [--no-download] [--request]
+       nimbus link list <remote>
+       nimbus link revoke ID|URL
+       nimbus link log ID [--limit N]
+
+Public link to a file or folder (--request: a file request on a folder).

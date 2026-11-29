@@ -1,0 +1,3 @@
+usage: nimbus help [<command> [<subcommand>]]
+
+Show the command list, or help for one command.

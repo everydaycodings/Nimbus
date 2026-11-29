@@ -22,57 +22,6 @@ class Fail extends Error {
   }
 }
 
-const HELP = `nimbus <command>
-  login [--server URL]   logout   whoami
-  update                 get the latest nimbus from your server
-  uninstall [--yes]      sign out and remove nimbus from this computer
-  init [--project P --env E --path /]
-  secrets [--plain]      list secrets (masked unless --plain)
-  run [--env E] [--path /] -- <cmd...>
-  export [--format dotenv|json|yaml]
-  agent --out FILE [--on-change CMD] [--interval SECONDS] [--format F] [--once]
-  ssh cert --project P --principal deploy[,root] [--ttl HOURS] [--key PUBKEY_FILE] [--out FILE]
-                         ask the project's SSH CA for a 1-8 hour certificate (no --key: new key pair)
-  dynamic get NAME [--project P] [--ttl 1h] [--format env|json|url] [--prefix DB_]
-                         issue a short-lived database user on connection NAME (env lines by default)
-  dynamic list | dynamic revoke LEASE_ID [--project P]
-  kms encrypt|decrypt|sign|verify --key K [--project P] [--in FILE | --text S | stdin] [--context S]
-                         [--signature SIG (verify)] [--out FILE]; kms keys lists the project's keys
-  share ["TEXT" | stdin] [--expires 1d] [--views 1] [--password[=PW]] [--label L]
-                         one-time link (1h-30d, 1-100 views); bare --password makes one up
-  share list | share revoke ID
-  webhooks [list] | webhooks add URL | webhooks remove ID | webhooks test ID   (--env E)
-  push list | push run --env E | push remove --env E
-  push set --env E --host H --user U --path FILE [--port 22] [--key FILE | --key-id ID]
-                         [--command CMD] [--auto]   write the env's .env to a server over SSH
-  registry build DIR -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile] [--platform linux/arm64]
-                         [--build-arg K=V] [--token NMCR...]   build an image on the server and follow the log
-                         (token: a registry push token, or NIMBUS_REGISTRY_TOKEN; .dockerignore is honoured)
-Files (sign in with nimbus login; every command works in the Node, Go and bash clients):
-  upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
-                         resumable, parallel (default 4), skips files the server already has (SHA-256), keeps folders;
-                         --photos puts them in Camera/YYYY/MM, --takeout reads Google Takeout .json sidecars
-  download <remote> [local]    resumable; a folder comes down whole
-  ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
-  sync <local dir> <remote dir> [--dry-run] [--exclude P]   one-way mirror; remote extras go to the trash, never deleted for good
-                         (the whole of My files, "/", only with --force); ignores: built-ins, .nimbusignore, --exclude
-  sync <local dir> <remote dir> --two-way [--device NAME] [--force]   both ways: changes copy across, a file changed on both
-                         sides keeps both (name (conflict, DEVICE).ext), deletes follow, a big delete stops unless --force
-  sync add <local dir> <remote dir> [--two-way] [--name N] [--exclude P] [--device D]   save a pair
-  sync list | status | remove NAME | [NAME]   saved pairs: list, list + service, forget, run one (no NAME: all)
-  sync [NAME | <local dir> <remote dir> [--two-way]] --watch   keep syncing (local changes, server changes, every 10 min)
-  sync service install|uninstall|status   run "sync --watch" for all saved pairs at login
-  link <remote> [--name L] [--password[=PW]] [--expires 7d] [--no-download] [--request]   public link (a file request on a folder)
-  link list <remote> | link revoke ID|URL | link log ID [--limit N]
-  find [text] [--type T] [--modified today|week|month|year] [--in name,text,...] [--tag NAME] [--snippet] [--json]
-  trash [list] [-b] | trash restore TARGET... | --all | --since 2d | trash rm TARGET... [--yes] | trash empty [--yes]
-  versions <remote> | versions restore|keep [--off]|note|rm [--yes] <remote> <vN> ["text"] | versions prune <remote> [--yes]
-  download <remote> [local] --version vN   cat <remote> [--version vN]   upload - --name NAME [--to DIR]   (stdin)
-  du [remote] [-b] [--json]   quota [-b] [--json]
-  transfer <paths...> [--remote] [--to a@b,c@d] [--link] [--days N] [--password[=PW]] [--downloads N] [--title T] [--message M]
-  transfer list | transfer revoke ID | transfer log ID
-Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
-
 // ---- config -----------------------------------------------------------------
 const configDir = () =>
   process.env.NIMBUS_CONFIG_DIR ||
@@ -93,8 +42,9 @@ function saveConfig(c: Config) {
 const projectFile = ".nimbus.json"
 
 // ---- args -------------------------------------------------------------------
-const BOOL = new Set(["plain", "once", "help", "yes", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run", "force", "bytes", "json", "all", "snippet", "no-download", "request", "remote", "link", "two-way", "watch", "off"])
-function parse(argv: string[]) {
+const BOOL = new Set(["plain", "once", "help", "yes", "password", "auto", "photos", "album-per-folder", "takeout", "dry-run", "force", "bytes", "json", "all", "snippet", "no-download", "request", "remote", "link", "two-way", "watch", "off", "quiet", "recursive", "delete", "errors", "follow", "read-only", "new-url", "clear", "show", "inherit", "preview", "run", "rescan", "no-docker", "public"])
+const REPEAT = new Set(["exclude", "bucket", "ip", "repo"])
+function parse(argv: string[], bools = BOOL) {
   const flags: Record<string, string> = {}
   const pos: string[] = []
   let rest: string[] = []
@@ -110,9 +60,9 @@ function parse(argv: string[]) {
     }
     const eq = a.indexOf("=")
     const name = a.slice(2, eq < 0 ? undefined : eq)
-    const v = eq >= 0 ? a.slice(eq + 1) : BOOL.has(name) ? "true" : (argv[++i] ?? "")
-    // --exclude may repeat: the patterns add up.
-    flags[name] = name === "exclude" && name in flags ? `${flags[name]},${v}` : v
+    const v = eq >= 0 ? a.slice(eq + 1) : bools.has(name) ? "true" : (argv[++i] ?? "")
+    // --exclude, --bucket, --ip and --repo may repeat: the values add up.
+    flags[name] = REPEAT.has(name) && name in flags ? `${flags[name]},${v}` : v
   }
   return { flags, pos, rest }
 }
@@ -207,7 +157,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 async function login(flags: Record<string, string>) {
   const c = ctx(flags)
   const dev = `${hostname()} (${platform()})`
-  const s = (await (await call(c, "POST", "/auth/device/start", { auth: false, body: { deviceName: dev, scope: ["files", "secrets"] } })).json()) as {
+  const s = (await (await call(c, "POST", "/auth/device/start", { auth: false, body: { deviceName: dev, scope: ["files", "secrets", "buckets", "registry"] } })).json()) as {
     userCode: string; verifyUrl: string; pollToken: string; expiresIn: number; interval?: number
   }
   console.log(`Open ${s.verifyUrl}\nand confirm the code ${s.userCode}`)
@@ -239,11 +189,6 @@ async function logout() {
   }
   saveConfig({ server: cfg.server })
   console.log("Signed out.")
-}
-
-async function whoami(flags: Record<string, string>) {
-  const w = (await (await call(ctx(flags), "GET", "/whoami")).json()) as { type: string; name: string; email?: string }
-  console.log(`${w.type === "machine" ? "token" : w.email || w.name} (${w.type}) on ${ctx(flags).server}`)
 }
 
 async function init(flags: Record<string, string>) {
@@ -346,7 +291,7 @@ async function kms(flags: Record<string, string>, pos: string[]) {
     for (const k of r.keys) console.log(`${k.name}\t${k.kind}\tv${k.latest}\t${k.state}`)
     return
   }
-  if (!["encrypt", "decrypt", "sign", "verify"].includes(op) || !flags.key) throw new Fail(`Usage: nimbus kms encrypt|decrypt|sign|verify --key K\n${HELP}`, 2)
+  if (!["encrypt", "decrypt", "sign", "verify"].includes(op) || !flags.key) throw new Fail(`Usage: nimbus kms encrypt|decrypt|sign|verify --key K\nRun 'nimbus help' for the list.`, 2)
   const input = flags.text !== undefined ? Buffer.from(flags.text) : flags.in ? readFileSync(flags.in) : readFileSync(0)
   const body: Record<string, unknown> = { key: flags.key }
   if (project) body.project = project
@@ -384,7 +329,7 @@ async function dynamic(flags: Record<string, string>, pos: string[]) {
     console.error("Revoked.")
     return
   }
-  if (sub !== "get" || !pos[2]) throw new Fail(`Usage: nimbus dynamic get NAME [--ttl 1h] [--format env|json|url]\n${HELP}`, 2)
+  if (sub !== "get" || !pos[2]) throw new Fail(`Usage: nimbus dynamic get NAME [--ttl 1h] [--format env|json|url]\nRun 'nimbus help' for the list.`, 2)
   const body: Record<string, unknown> = { connection: pos[2] }
   if (project) body.project = project
   if (flags.ttl) body.ttl = flags.ttl
@@ -451,7 +396,7 @@ async function webhooks(flags: Record<string, string>, pos: string[]) {
     for (const h of r.hooks) console.log(`${h.id}\t${h.enabled ? "on" : "off"}\t${h.url}`)
     return
   }
-  if (!arg || !["add", "remove", "test"].includes(sub)) throw new Fail(`Usage: nimbus webhooks list|add URL|remove ID|test ID --env E\n${HELP}`, 2)
+  if (!arg || !["add", "remove", "test"].includes(sub)) throw new Fail(`Usage: nimbus webhooks list|add URL|remove ID|test ID --env E\nRun 'nimbus help' for the list.`, 2)
   if (sub === "add") {
     const r = (await (await call(c, "POST", base, { body: { url: arg } })).json()) as { id: string; secret: string }
     return void console.log(`${r.id}\nSigning secret (shown once): ${r.secret}`)
@@ -479,7 +424,7 @@ async function push(flags: Record<string, string>, pos: string[]) {
   const base = `${envTarget(flags).base}/push`
   if (sub === "run") return void console.log(((await (await call(c, "POST", base)).json()) as { message: string }).message)
   if (sub === "remove") return void (await call(c, "DELETE", base), console.error("Removed."))
-  if (sub !== "set") throw new Fail(`Usage: nimbus push list|set|run|remove --env E\n${HELP}`, 2)
+  if (sub !== "set") throw new Fail(`Usage: nimbus push list|set|run|remove --env E\nRun 'nimbus help' for the list.`, 2)
   if (!flags.host || !flags.user || !flags.path) throw new Fail("push set needs --host, --user and --path.", 2)
   const body = {
     host: flags.host,
@@ -622,7 +567,7 @@ function buildArgs(argv: string[]) {
     else if (flag === "token") o.token = val()
     else if (flag === "server") o.server = val()
     else if (!a.startsWith("-") && !o.dir) o.dir = a
-    else throw new Fail(`Unknown option ${a}\n${HELP}`, 2)
+    else throw new Fail(`Unknown option ${a}\nRun 'nimbus help' for the list.`, 2)
   }
   return o
 }
@@ -638,10 +583,12 @@ async function registryBuild(argv: string[]) {
   })
   const repo = names[0].repo
   if (names.some((n) => n.repo !== repo)) throw new Fail("All -t options must name the same repository.", 2)
-  const token = o.token || process.env.NIMBUS_REGISTRY_TOKEN
-  if (!token) throw new Fail("A registry push token is needed: --token NMCR... or NIMBUS_REGISTRY_TOKEN.", 4)
-  const server = (o.server || process.env.NIMBUS_SERVER || readJson<Config>(configFile()).server || "").replace(/\/+$/, "")
+  const cfg = readJson<Config>(configFile())
+  const server = (o.server || process.env.NIMBUS_SERVER || cfg.server || "").replace(/\/+$/, "")
   if (!server) throw new Fail("No server. Set NIMBUS_SERVER or --server URL.", 2)
+  // An NMCR push token, else the saved login (registry scope).
+  const token = o.token || process.env.NIMBUS_REGISTRY_TOKEN || process.env.NIMBUS_TOKEN || (cfg.server?.replace(/\/+$/, "") === server ? cfg.token : undefined)
+  if (!token) throw new Fail("A registry push token is needed: --token NMCR... or NIMBUS_REGISTRY_TOKEN (or run `nimbus login`).", 4)
   const q = new URLSearchParams({ repo })
   names.forEach((n) => q.append("tag", n.tag))
   o.platforms.filter(Boolean).forEach((p) => q.append("platform", p))
@@ -661,57 +608,18 @@ async function registryBuild(argv: string[]) {
   } catch (e) {
     throw new Fail(`Cannot reach ${server}: ${(e as Error).message}`)
   }
-  const made = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } }
-  if (!res.ok || !made.id) throw new Fail(`${res.status}: ${made.error?.message ?? res.statusText}`, res.status === 401 ? 4 : 1)
+  const made = (await res.json().catch(() => ({}))) as { id?: string; message?: string; error?: string | { message?: string } }
+  const emsg = (typeof made.error === "object" ? made.error?.message : undefined) ?? made.message ?? res.statusText
+  if (!res.ok || !made.id) throw new Fail(`${res.status}: ${emsg}`, res.status === 401 || made.error === "no_scope" ? 4 : 1)
   console.error(`Build ${made.id} started.`)
 
-  // Follow the log; if the connection drops, pick up after the last line.
-  let seq = -1
-  let status = ""
-  let reason: string | null = null
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try {
-      const ev = await fetch(`${server}/api/v1/registry/builds/${made.id}/events?from=${seq}`, { headers: auth })
-      if (!ev.ok || !ev.body) throw new Fail(`${ev.status}: could not follow the build.`)
-      let buf = ""
-      for await (const chunk of ev.body as unknown as AsyncIterable<Uint8Array>) {
-        buf += Buffer.from(chunk).toString("utf8")
-        let at
-        while ((at = buf.indexOf("\n\n")) >= 0) {
-          const frame = buf.slice(0, at)
-          buf = buf.slice(at + 2)
-          const type = /^event: (.+)$/m.exec(frame)?.[1]
-          const data = /^data: (.+)$/m.exec(frame)?.[1]
-          if (!type || !data) continue
-          const d = JSON.parse(data)
-          if (type === "line") {
-            seq = d.seq
-            console.log(d.text)
-          } else if (type === "status") {
-            status = d.status
-            reason = d.reason
-          } else if (type === "end") {
-            if (status === "success") {
-              console.error(`Built ${names.map((n) => `${repo}:${n.tag}`).join(", ")}.`)
-              return
-            }
-            console.error(`Build ${status}${reason ? `: ${reason}` : ""}`)
-            process.exitCode = 1
-            return
-          }
-        }
-      }
-    } catch (e) {
-      if (e instanceof Fail) throw e
-    }
-    await new Promise((r) => setTimeout(r, 2000))
-  }
-  throw new Fail("Lost the connection to the server. Check the build in the web app.")
+  const end = await followBuild(server, made.id, auth, (t) => console.log(t))
+  if (buildEnd(end)) console.error(`Built ${names.map((n) => `${repo}:${n.tag}`).join(", ")}.`)
 }
 
 // ---- files: upload, download, ls, mkdir, rm, mv, sync (CONTRACT.md "File commands") -----------
 type Meta = { takenAt?: string; lat?: number; lng?: number; description?: string }
-type Job = { local: string; remote: string; size: number; sha?: string; meta?: Meta; album?: string; token?: string; fresh?: boolean }
+type Job = { scope?: string; local: string; remote: string; size: number; sha?: string; meta?: Meta; album?: string; token?: string; fresh?: boolean }
 type RNode = { id: string | null; kind: "file" | "folder"; name: string; size: number }
 type TreeEntry = { id: string; path: string; kind: "file" | "folder"; size: number; sha256: string | null; versionId?: string | null }
 
@@ -911,25 +819,28 @@ const PART = 8 * 1024 * 1024
 
 // Hash, skip what the server has (unless `skip` is off), plan once, then send `n` at a time with tus.
 // Prints one line per file; returns the counts.
-async function uploadAll(c: Ctx, all: Job[], o: { n: number; skip: boolean; photos: boolean; conflict: "rename" | "version" }) {
+// parent: a folder id instead of My files; show: how a path is printed (buckets print s3://BUCKET/KEY).
+async function uploadAll(c: Ctx, all: Job[], o: { n: number; skip: boolean; photos: boolean; conflict: "rename" | "version"; parent?: string; show?: (remote: string) => string }) {
+  const show = o.show ?? ((r: string) => r)
   const count = { uploaded: 0, skipped: 0, failed: 0 }
-  const fail = (j: Job, msg: string) => { count.failed++; console.log(`failed ${j.remote}: ${msg}`) }
-  await pool(all.filter((j) => !j.sha), o.n, async (j) => { j.sha = await sha256File(j.local) })
-  let jobs = all
+  const fail = (j: Job, msg: string) => { count.failed++; console.log(`failed ${show(j.remote)}: ${msg}`) }
+  await pool(all.filter((j) => !j.sha), o.n, async (j) => { j.sha = await sha256File(j.local).catch(() => (fail(j, "couldn't read the file"), undefined)) })
+  const hashed = all.filter((j) => j.sha)
+  let jobs = hashed
   if (o.skip) {
     jobs = []
-    for (let i = 0; i < all.length; i += 200) {
-      const chunk = all.slice(i, i + 200)
+    for (let i = 0; i < hashed.length; i += 200) {
+      const chunk = hashed.slice(i, i + 200)
       const r = await fapi(c, "POST", "/uploads/exists", { items: chunk.map((j) => ({ sha256: j.sha })) })
       chunk.forEach((j, k) => {
-        if (r.matches[k]) { count.skipped++; console.log(`skipped ${j.remote} (already uploaded)`) } else jobs.push(j)
+        if (r.matches[k]) { count.skipped++; console.log(`skipped ${show(j.remote)} (already uploaded)`) } else jobs.push(j)
       })
     }
   }
   const todo: Job[] = []
   for (let i = 0; i < jobs.length; i += 5000) {
     const chunk = jobs.slice(i, i + 5000)
-    const plan = await fapi(c, "POST", "/uploads/plan", { parentId: null, ...(o.photos ? { purpose: "camera" } : {}), entries: chunk.map((j) => ({ path: j.remote, size: j.size })) })
+    const plan = await fapi(c, "POST", "/uploads/plan", { parentId: o.parent ?? null, ...(o.photos ? { purpose: "camera" } : {}), entries: chunk.map((j) => ({ path: j.remote, size: j.size })) })
     if (plan.error) throw new Fail(plan.error)
     const bad = new Map<string, string>(plan.rejected.map((r: { path: string; reason: string }) => [r.path, r.reason]))
     for (const j of chunk) bad.has(j.remote) ? fail(j, bad.get(j.remote)!) : todo.push(Object.assign(j, { token: plan.token }))
@@ -941,7 +852,7 @@ async function uploadAll(c: Ctx, all: Job[], o: { n: number; skip: boolean; phot
     try {
       await sendOne(c, tus, j, o.conflict, (b) => { sent += b; progress(done, todo.length, sent) })
       count.uploaded++
-      console.log(`uploaded ${j.remote} (${j.size})`)
+      console.log(`uploaded ${show(j.remote)} (${j.size})`)
     } catch (e) {
       fail(j, (e as Error).message)
     }
@@ -952,7 +863,7 @@ async function uploadAll(c: Ctx, all: Job[], o: { n: number; skip: boolean; phot
 }
 
 async function sendOne(c: Ctx, tus: string, j: Job, conflict: string, onBytes: (n: number) => void) {
-  const state = join(configDir(), "uploads", createHash("sha256").update(`${c.server}\n${j.remote}\n${j.sha}`).digest("hex"))
+  const state = join(configDir(), "uploads", createHash("sha256").update(`${c.server}\n${j.scope ? j.scope + "\n" : ""}${j.remote}\n${j.sha}`).digest("hex"))
   const tusH = { "tus-resumable": "1.0.0" }
   // `fresh`: never continue an upload URL left by an earlier run (a transfer's token is its own).
   let url = !j.fresh && existsSync(state) ? readFileSync(state, "utf8").trim() : ""
@@ -1156,7 +1067,7 @@ async function oneWay(c: Ctx, local: string, remote: string, o: { dry: boolean; 
   const jobs = collect([local], "", { photos: false, takeout: false, albums: false, strict: true, skip: (abs, isDir) => ign(relative(top, abs).split(sep).join("/"), isDir) })
   const root = basename(top) + "/"
   jobs.forEach((j) => { j.remote = j.remote.slice(root.length) })
-  await pool(jobs, o.jobs, async (j) => { j.sha = await sha256File(j.local) })
+  await pool(jobs, o.jobs, async (j) => { j.sha = await sha256File(j.local).catch(() => { throw new Fail(`Can't read ${j.local}. Nothing was changed.`) }) })
   const node = await resolveRemote(c, remote)
   if (node?.kind === "file") throw new Fail(`/${remote} is a file.`)
   const tree = node ? ((await fapi(c, "GET", `/tree${node.id ? `?folder=${node.id}` : ""}`)) as { entries: TreeEntry[]; truncated: boolean }) : { entries: [], truncated: false }
@@ -1191,7 +1102,7 @@ export function formatBytes(n: number) {
 const sizeOf = (flags: Record<string, string>) => (n: number) => (flags.bytes ? String(n) : formatBytes(n))
 const bcmp = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b))
 const pjson = (x: unknown) => console.log(JSON.stringify(x, null, 2))
-const stray = (pos: string[], n: number, usage: string) => { if (pos.length > n) throw new Fail(`${usage}\nA stray extra word: quote it, or use --flag=VALUE.`, 2) }
+const stray = (pos: string[], n: number, usage: string, hint = true) => { if (pos.length > n) throw new Fail(hint ? `${usage}\nA stray extra word: quote it, or use --flag=VALUE.` : usage, 2) }
 
 // Asks on stderr when stdin is a terminal; `y`/`yes` goes ahead.
 async function confirm(flags: Record<string, string>, question: string) {
@@ -1729,6 +1640,17 @@ const stamp = (d = new Date()) => {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 }
 const lstatOrNull = (p: string) => { try { return lstatSync(p) } catch { return null } }
+// Where a server path lands under root: never outside it, never through a symlinked folder.
+function safeLocal(root: string, path: string) {
+  if (!safeRel(path)) throw new Error("unsafe path from the server")
+  const parts = path.split("/")
+  let cur = root
+  for (const s of parts.slice(0, -1)) {
+    cur = join(cur, s)
+    if (lstatOrNull(cur)?.isSymbolicLink()) throw new Error(`unsafe path: ${s} is a link`)
+  }
+  return join(cur, parts[parts.length - 1])
+}
 function toSyncTrash(abs: string, rel: string, pair: string, when: string) {
   const name = pair.replace(/[/\\\u0000-\u001f]/g, "_")
   const dest = join(syncTrashRoot(), name === "." || name === ".." || !name ? "_" : name, when, ...rel.split("/"))
@@ -1840,16 +1762,7 @@ async function twoWay(c: Ctx, p: Pair, o: TwoOpts) {
       saveState(o.id, st, { server: c.server, email: o.email, local: root, remote })
     }
     const full = (path: string) => rjoin(remote, path)
-    const localAbs = (path: string) => {
-      if (!safeRel(path)) throw new Error("unsafe path from the server")
-      const parts = path.split("/")
-      let cur = root
-      for (const s of parts.slice(0, -1)) {
-        cur = join(cur, s)
-        if (lstatOrNull(cur)?.isSymbolicLink()) throw new Error(`unsafe path: ${s} is a link`)
-      }
-      return join(cur, parts[parts.length - 1])
-    }
+    const localAbs = (path: string) => safeLocal(root, path)
     const count = { up: 0, down: 0, trashed: 0, removed: 0, conflicts: 0 }
     const fail = (path: string, e: unknown) => { failed++; console.log(`failed ${path}: ${(e as Error).message}`) }
     // Both sides already agree, or it's gone from both: nothing to do but remember.
@@ -2358,12 +2271,1248 @@ async function uninstall(flags: Record<string, string>) {
   console.log(`Removed ${me.npm ? "@nimbus/cli" : me.file} and ${configDir()}.`)
 }
 
+// BEGIN HELP (generated by scripts/gen-cli-help.mjs from packages/cli/help/; don't edit)
+const HELP_PAGES: Record<string, string> = {
+  "agent": "usage: nimbus agent --out FILE [--on-change CMD] [--interval SECONDS] [--format F] [--once]\n\nKeep FILE up to date with the environment's secrets; run CMD after each change.\n",
+  "buckets-cp": "usage: nimbus buckets cp SRC DST [--recursive]\n\nCopy between this computer and a bucket. One side is local, the other\ns3://BUCKET/KEY. A key that exists gets a new version.\n\nExamples:\n  nimbus s3 cp backup.tar.gz s3://backups/2026/\n  nimbus s3 cp s3://backups/2026/backup.tar.gz .\n  nimbus s3 cp ./site s3://www --recursive\n",
+  "buckets-keys": "usage: nimbus buckets keys ls\n       nimbus buckets keys create [--bucket NAME]... [--all] [--read-only | --perms list,read,write,delete]\n                                  [--prefix P] [--ip CIDR]... [--expires 30d|12h|YYYY-MM-DD|never] [--name N]\n                                  [--env | --aws-profile NAME] [--save-to-secret PROJECT/ENV]\n       nimbus buckets keys rotate ID [--grace 0|1h|24h|7d] [--yes] [--env | --aws-profile NAME]\n       nimbus buckets keys disable|enable ID\n       nimbus buckets keys revoke ID [--yes]\n       nimbus buckets keys info ID\n\nS3 access keys for aws cli, rclone, restic, boto3 and friends. The secret is\nshown once. ID is the id (or its first 4+ characters), the NMS3... access key\nid or the key's name.\n\n  --env              print AWS_* lines for a .env file\n  --aws-profile NAME print a ~/.aws/credentials block\n  --save-to-secret   also save it in Secrets (PROJECT/ENV)\n  --grace            how long the old secret keeps working after a rotate\n\nExample:\n  nimbus buckets keys create --bucket backups --perms list,read,write --env >> .env\n",
+  "buckets-ls": "usage: nimbus buckets ls [s3://BUCKET[/PREFIX]] [--recursive] [-b] [--json]\n\nWith no argument, list your buckets. With a bucket, list one level of it\n(--recursive: everything below).\n",
+  "buckets-rm": "usage: nimbus buckets rm NAME [--yes]\n       nimbus buckets rm s3://BUCKET/KEY [--recursive] [--yes]\n\nWith a bucket name, stop using it as a bucket (its files stay in My files).\nWith an s3:// path, move the object (or with --recursive, the prefix) to the trash.\n",
+  "buckets-sync": "usage: nimbus buckets sync SRC DST [--delete] [--dry-run] [--exclude PAT]...\n\nOne-way: copy what is new or changed from SRC to DST, local to bucket or\nbucket to local. For two-way sync use 'nimbus sync'.\n\n  --delete    also remove what is only in DST (bucket side: to the trash)\n  --dry-run   show what would happen\n  --exclude   skip matching paths (repeatable)\n\nExample:\n  nimbus s3 sync ./photos s3://photos --delete --dry-run\n",
+  "buckets": "usage: nimbus buckets <subcommand> [<args>] [--json]\n       nimbus s3 <subcommand> ...        (the same command)\n\nBuckets\n  ls                          list your buckets and ones shared with you\n  create NAME [--quiet]       make a new bucket\n  mark PATH --name NAME       use a folder in My files as a bucket\n  rm NAME [--yes]             stop using it as a bucket (files stay)\n  rename OLD NEW              rename a bucket\n  info NAME                   size, objects, settings\n  quiet NAME on|off           turn request logging off or on\n\nSettings\n  quota NAME SIZE|off         e.g. 5GB\n  cors NAME FILE.json|-|--clear|--show\n  lifecycle NAME FILE.json|-|--clear|--show\n  public NAME on|off [--new-url]\n\nMetrics\n  metrics NAME [--range 24h|7d|30d|1y]\n  activity NAME [--limit N] [--errors] [--follow]\n\nAccess keys\n  keys ls | create | rotate | disable | enable | revoke | info\n\nObjects\n  ls s3://BUCKET[/PREFIX] [--recursive]\n  cp SRC DST [--recursive]    one side local, the other s3://\n  sync SRC DST [--delete] [--dry-run] [--exclude PAT]\n  rm s3://BUCKET/KEY [--recursive] [--yes]\n  presign s3://BUCKET/KEY [--expires 1h]\n\nSign in with nimbus login. Deleted objects go to the trash.\nRun 'nimbus help buckets <subcommand>' for details.\n",
+  "cat": "usage: nimbus cat <remote> [--version vN]\n\nPrint a file to stdout.\n",
+  "download": "usage: nimbus download <remote> [local] [--version vN]\n\nResumable; a folder comes down whole.\n",
+  "du": "usage: nimbus du [remote] [-b] [--json]\n\nSize of each folder.\n",
+  "dynamic": "usage: nimbus dynamic get NAME [--project P] [--ttl 1h] [--format env|json|url] [--prefix DB_]\n       nimbus dynamic list [--project P]\n       nimbus dynamic revoke LEASE_ID [--project P]\n\nIssue a short-lived database user on connection NAME (env lines by default).\n",
+  "export": "usage: nimbus export [--format dotenv|json|yaml] [--project P --env E --path /]\n\nPrint secrets. dotenv lines are sorted and safe to source.\n",
+  "find": "usage: nimbus find [text] [--type T] [--modified today|week|month|year] [--in name,text,...]\n                   [--tag NAME] [--snippet] [--json]\n\nSearch names, text and tags.\n",
+  "help": "usage: nimbus help [<command> [<subcommand>]]\n\nShow the command list, or help for one command.\n",
+  "index": "usage: nimbus <command> [<args>] [--server URL] [--json]\n\nFiles\n  ls         list a folder\n  upload     upload files and folders (resumable, parallel)\n  download   download a file or a whole folder\n  cat        print a file\n  mkdir      make a folder\n  mv         move or rename\n  rm         move to the trash\n  find       search names, text and tags\n  trash      list, restore or empty the trash\n  versions   list, restore, keep or prune file versions\n  link       public links and file requests\n  transfer   send files to people\n  du         folder sizes\n  quota      storage used\n\nSync\n  sync       one-way or two-way sync, saved pairs, watch, service\n\nBuckets (S3)\n  buckets    S3 buckets: create, keys, settings, metrics, copy and sync (alias: s3)\n\nRegistry\n  registry   container images: login, repos, tags, tokens, builds, scans\n\nSecrets\n  init       pick a project and environment for this folder\n  secrets    list secrets\n  run        run a command with secrets in its environment\n  export     print secrets as dotenv, json or yaml\n  agent      keep a secrets file up to date\n  ssh        SSH certificates from the project's CA\n  dynamic    short-lived database users\n  kms        encrypt, decrypt, sign and verify with project keys\n  share      one-time secret links\n  webhooks   secret change webhooks\n  push       write an env's .env to a server over SSH\n\nAccount\n  login      sign in this computer\n  logout     sign out this computer\n  whoami     who you are, what this sign-in can do, your usage\n  update     get the latest nimbus from your server\n  uninstall  sign out and remove nimbus\n  help       show help for a command\n\nRun 'nimbus help <command>' or 'nimbus <command> -h' for details.\nEnv: NIMBUS_TOKEN NIMBUS_SERVER\n",
+  "init": "usage: nimbus init --project P [--env E] [--path /]\n\nWrite .nimbus.json so commands in this folder use that project and environment.\n",
+  "kms": "usage: nimbus kms encrypt|decrypt|sign|verify --key K [--project P] [--in FILE | --text S | stdin]\n                  [--context S] [--signature SIG (verify)] [--out FILE]\n       nimbus kms keys [--project P]\n\nEncrypt, decrypt, sign and verify with the project's keys.\n",
+  "link": "usage: nimbus link <remote> [--name L] [--password[=PW]] [--expires 7d] [--no-download] [--request]\n       nimbus link list <remote>\n       nimbus link revoke ID|URL\n       nimbus link log ID [--limit N]\n\nPublic link to a file or folder (--request: a file request on a folder).\n",
+  "login": "usage: nimbus login [--server URL]\n\nSign in this computer. Opens a code to approve in your browser; the sign-in\nasks for Files, Secrets, Buckets and Registry and keeps what the server grants.\n\n  --server URL   the Nimbus server (saved for later commands)\n\nExample:\n  nimbus login --server https://nimbus.example.com\n",
+  "logout": "usage: nimbus logout\n\nSign out this computer and revoke its sign-in.\n",
+  "ls": "usage: nimbus ls [remote] [-b] [--json]\n\nList a folder (default: My files).\n",
+  "mkdir": "usage: nimbus mkdir <remote>\n\nMake a folder, and its parents.\n",
+  "mv": "usage: nimbus mv <src> <dst>\n\nMove or rename a file or folder.\n",
+  "push": "usage: nimbus push list\n       nimbus push set --env E --host H --user U --path FILE [--port 22] [--key FILE | --key-id ID]\n                       [--command CMD] [--auto]\n       nimbus push run --env E\n       nimbus push remove --env E\n\nWrite the environment's .env to a server over SSH.\n",
+  "quota": "usage: nimbus quota [-b] [--json]\n\nStorage used, by kind, and registry usage.\n",
+  "registry-build": "usage: nimbus registry build DIR -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile]\n                             [--platform linux/amd64[,linux/arm64]] [--build-arg K=V] [--token NMCR...]\n\nBuild an image on the server from a local folder and follow the log.\n.dockerignore is honoured. Uses your nimbus login, or a registry push token\n(--token or NIMBUS_REGISTRY_TOKEN) for CI.\n",
+  "registry-builds": "usage: nimbus registry builds [REPO] [--limit N] [--json]\n       nimbus registry builds info ID\n       nimbus registry builds logs ID [--follow]\n       nimbus registry builds cancel ID\n       nimbus registry builds rerun ID\n",
+  "registry-cleanup": "usage: nimbus registry cleanup REPO [--json]\n       nimbus registry cleanup REPO set [--keep-last N] [--untagged-days N] [--not-pulled-days N]\n                                        [--keep-pattern P] [--delete-pattern P]\n       nimbus registry cleanup REPO set --inherit\n       nimbus registry cleanup REPO --preview\n       nimbus registry cleanup REPO --run [--yes]\n",
+  "registry-login": "usage: nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]\n       nimbus registry logout\n\nMake a registry token for this computer and sign docker (and podman, when it\nis installed) in to your Nimbus registry. Running it again replaces this\ncomputer's token. The token shows under Registry > Access.\n\n  --read-only   pull only (default: push and pull)\n  --expires     default 90d\n  --no-docker   just print the token and registry host\n\nExample:\n  nimbus registry login && docker push registry.example.com/me/app:1.0\n",
+  "registry-scan": "usage: nimbus registry scan REPO:TAG [--json]\n       nimbus registry scan REPO:TAG --rescan\n       nimbus registry scan REPO --all [--json]\n\nVulnerability findings for an image (needs scanning on for this server).\n",
+  "registry-tags": "usage: nimbus registry tags REPO [-b] [--json]\n       nimbus registry tags rm REPO:TAG... [--yes]\n\nList tags with size, platforms and scan results, or delete tags (immutable\ntags are skipped).\n",
+  "registry-tokens": "usage: nimbus registry tokens [ls] [--json]\n       nimbus registry tokens create NAME [--access pull|push|delete] [--repo REPO]...\n                                          [--expires 30d|90d|365d|never]\n       nimbus registry tokens revoke ID... [--yes]\n\nRegistry tokens for docker login, CI and Kubernetes. Default: pull, all\nrepositories, 90 days. The token is shown once.\n",
+  "registry-trash": "usage: nimbus registry trash [ls] [--json]\n       nimbus registry trash restore ID [--as NAME]\n       nimbus registry trash rm ID... [--yes]\n       nimbus registry trash empty [--yes]\n\nDeleted repositories and tags stay here for 7 days.\n",
+  "registry-webhooks": "usage: nimbus registry webhooks REPO|NAMESPACE [--json]\n       nimbus registry webhooks SCOPE add URL [--events push,delete,scan,build]\n       nimbus registry webhooks SCOPE rm ID [--yes]\n       nimbus registry webhooks SCOPE enable|disable ID\n       nimbus registry webhooks SCOPE test ID\n       nimbus registry webhooks SCOPE log ID\n\nThe secret of a new webhook is printed once.\n",
+  "registry": "usage: nimbus registry <subcommand> [<args>] [--json]\n\nSign in for docker\n  login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]\n  logout\n\nRepositories (REPO is NAMESPACE/NAME)\n  claim NAME                  pick your registry name\n  ls                          yours and your orgs'\n  create REPO [--public] [--description TEXT]\n  info REPO\n  rm REPO [--yes]             to the trash for 7 days\n  rename REPO NEW             the old name works for 30 days\n  archive | unarchive REPO\n  visibility REPO public|private\n  description REPO TEXT\n  readme REPO [FILE|-]        show, or set from a file\n  block-critical REPO on|off\n\nTags\n  tags REPO\n  tags rm REPO:TAG... [--yes]\n  immutable REPO [PATTERN... | --clear]\n\nTokens and access\n  tokens [ls] | create NAME | revoke ID...\n  access REPO [add EMAIL ROLE | rm EMAIL | team TEAM ROLE|none]\n  orgs [ls] | orgs members ORG [add EMAIL ROLE | rm EMAIL]\n\nBuilds\n  build DIR -t REPO[:TAG] [-f Dockerfile] [--platform P] [--build-arg K=V]\n  builds [REPO] [--limit N] | builds info|logs|cancel|rerun ID\n  triggers REPO | triggers run REPO [RULE] [--branch B | --tag T]\n\nScans\n  scan REPO:TAG [--rescan] | scan REPO --all\n  sbom REPO:TAG [--format table|csv|spdx-json]\n\nTrash and cleanup\n  trash [ls] | trash restore ID [--as NAME] | trash rm ID... | trash empty\n  cleanup REPO [set ... | --inherit | --preview | --run]\n\nWebhooks\n  webhooks REPO|NAMESPACE [add URL | rm ID | enable ID | disable ID | test ID | log ID]\n\nRun 'nimbus help registry <subcommand>' for details.\n",
+  "rm": "usage: nimbus rm <remote>\n\nMove a file or folder to the trash.\n",
+  "run": "usage: nimbus run [--env E] [--path /] -- <cmd...>\n\nRun a command with the environment's secrets as environment variables.\nExits with the command's code.\n\nExample:\n  nimbus run --env prod -- node server.js\n",
+  "secrets": "usage: nimbus secrets [--plain] [--project P --env E --path /]\n\nList secrets, masked unless --plain.\n",
+  "share": "usage: nimbus share [\"TEXT\" | stdin] [--expires 1d] [--views 1] [--password[=PW]] [--label L]\n       nimbus share list\n       nimbus share revoke ID\n\nOne-time link (1h-30d, 1-100 views); a bare --password makes one up.\n",
+  "ssh": "usage: nimbus ssh cert --project P --principal deploy[,root] [--ttl HOURS] [--key PUBKEY_FILE] [--out FILE]\n\nAsk the project's SSH CA for a 1-8 hour certificate (no --key: a new key pair).\n",
+  "sync": "usage: nimbus sync <local dir> <remote dir> [--dry-run] [--exclude P] [--force]\n       nimbus sync <local dir> <remote dir> --two-way [--device NAME] [--force]\n       nimbus sync add <local dir> <remote dir> [--two-way] [--name N] [--exclude P] [--device D]\n       nimbus sync list | status | remove NAME | [NAME]\n       nimbus sync [NAME | <local dir> <remote dir> [--two-way]] --watch\n       nimbus sync service install|uninstall|status\n\nOne-way by default: remote extras go to the trash, never deleted for good (the\nwhole of My files, \"/\", only with --force). --two-way copies changes both ways;\na file changed on both sides keeps both (name (conflict, DEVICE).ext); a big\ndelete stops unless --force. Ignores: built-ins, .nimbusignore, --exclude.\n\n  add       save a pair          list     saved pairs\n  status    pairs and service    remove   forget a pair\n  --watch   keep syncing (local changes, server changes, every 10 min)\n  service   run \"sync --watch\" for all saved pairs at login\n",
+  "transfer": "usage: nimbus transfer <paths...> [--remote] [--to a@b,c@d] [--link] [--days N] [--password[=PW]]\n                       [--downloads N] [--title T] [--message M]\n       nimbus transfer list\n       nimbus transfer revoke ID\n       nimbus transfer log ID\n\nSend files to people by email or link.\n",
+  "trash": "usage: nimbus trash [list] [-b]\n       nimbus trash restore TARGET... | --all | --since 2d\n       nimbus trash rm TARGET... [--yes]\n       nimbus trash empty [--yes]\n\nList, restore or delete for good what is in the trash (never your Vault).\n",
+  "uninstall": "usage: nimbus uninstall [--yes]\n\nSign out, remove the config folder and remove nimbus from this computer.\n\n  --yes   don't ask first\n",
+  "update": "usage: nimbus update [--server URL]\n\nDownload the latest nimbus from your server and replace this one.\n",
+  "upload": "usage: nimbus upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]\n       nimbus upload - --name NAME [--to DIR]\n\nResumable, parallel (default 4); skips files the server already has (SHA-256)\nand keeps folders. \"-\" reads stdin.\n\n  --to DIR            remote folder (default: My files)\n  --photos            put them in Camera/YYYY/MM\n  --album-per-folder  one album per local folder\n  --takeout           read Google Takeout .json sidecars\n  -j N, --jobs N      parallel uploads\n  --on-conflict rename|version\n",
+  "versions": "usage: nimbus versions <remote>\n       nimbus versions restore|keep [--off]|note|rm [--yes] <remote> <vN> [\"text\"]\n       nimbus versions prune <remote> [--yes]\n\nList and manage a file's older versions.\n",
+  "webhooks": "usage: nimbus webhooks [list] --env E\n       nimbus webhooks add URL --env E\n       nimbus webhooks remove ID --env E\n       nimbus webhooks test ID --env E\n\nWebhooks called when an environment's secrets change.\n",
+  "whoami": "usage: nimbus whoami [--json]\n\nShow who you are signed in as, the server and CLI versions, what this sign-in\ncan do (files, secrets, buckets, registry, with the reason when one is\nmissing) and your usage.\n\n  --json   the same as JSON\n"
+}
+// END HELP
+
+// ---- Batch 3: help, whoami, buckets, registry (CONTRACT.md "Batch 3") ----------------------------------------
+const CLI_VERSION = "0.1.0"
+const p2 = (n: number) => String(n).padStart(2, "0")
+const day = (s?: string | null) => { if (!s) return "-"; const d = new Date(s); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}` }
+const when = (s?: string | null) => { if (!s) return "-"; const d = new Date(s); return `${day(s)} ${p2(d.getHours())}:${p2(d.getMinutes())}` }
+const id8 = (s: string) => s.slice(0, 8)
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`
+const dash = (s: unknown) => (s == null || s === "" ? "-" : String(s))
+const csv = (a: string[]) => a.join(",")
+
+// A header row, then rows; columns two spaces apart, padded to the widest cell (not the last).
+function table(rows: string[][]) {
+  const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)))
+  for (const r of rows) console.log(r.map((x, i) => (i === r.length - 1 ? x : x.padEnd(w[i]))).join("  "))
+}
+function kv(rows: [string, string][], width = Math.max(...rows.map((r) => r[0].length)) + 2) {
+  for (const [k, v] of rows) console.log(k.padEnd(width) + v)
+}
+// A change prints one line, or the server's object (or {"ok": true}) with --json.
+const said = (flags: Record<string, string>, r: unknown, text: string) =>
+  flags.json ? pjson(r && typeof r === "object" && Object.keys(r).length ? r : { ok: true }) : console.log(text)
+// What will go on stderr (one line, then the items), then the shared prompt.
+async function ask(flags: Record<string, string>, text: string, items: string[] = []) {
+  if (flags.yes) return
+  console.error([text, ...items.map((i) => `  ${i}`)].join("\n"))
+  await confirm(flags, "Continue? [y/N] ")
+}
+const onOff = (v: string | undefined, a: string, b: string) => {
+  if (v !== a && v !== b) throw new Fail(`Say ${a} or ${b}.`, 2)
+  return v === a
+}
+
+// Errors on these routes are { error, message }: print the message, 4 for a missing scope.
+async function bapi(c: Ctx, method: string, path: string, body?: unknown): Promise<any> {
+  try {
+    return await fapi(c, method, path, body)
+  } catch (e) {
+    if (e instanceof HttpFail && e.status !== 401) throw new HttpFail(plainMsg(e), /Run `nimbus login` again to allow/.test(e.message) ? 4 : 1, e.status)
+    throw e
+  }
+}
+const rapi = (c: Ctx, method: string, path: string, body?: unknown) => bapi(c, method, `/registry${path}`, body)
+// A text answer (logs, CSV, SPDX).
+async function btext(c: Ctx, path: string): Promise<string> {
+  if (!c.token) throw new Fail("Not signed in. Run `nimbus login` or set NIMBUS_TOKEN.", 4)
+  let res: Response
+  try { res = await fetch(`${c.server}/api/v1${path}`, { headers: { authorization: `Bearer ${c.token}` } }) } catch (e) { throw new Fail(`Cannot reach ${c.server}: ${(e as Error).message}`) }
+  if (res.ok) return res.text()
+  const j = (await res.json().catch(() => ({}))) as { message?: string; error?: string | { message?: string } }
+  const msg = j.message || (typeof j.error === "object" ? j.error?.message : "") || res.statusText
+  throw new Fail(msg, res.status === 401 || /Run `nimbus login` again to allow/.test(msg) ? 4 : 1)
+}
+
+// ---- help ----
+const insertAfter = (a: string[], x: string, y: string) => (a.splice(a.indexOf(x) + 1, 0, y), a)
+// Command names in the order of the index page ("s3" right after "buckets").
+const COMMANDS = () => insertAfter([...HELP_PAGES.index.matchAll(/^  ([a-z0-9]+) {2,}/gm)].map((m) => m[1]), "buckets", "s3")
+const SUBS: Record<string, string[]> = {
+  buckets: ["ls", "create", "mark", "rm", "unmark", "rename", "info", "quiet", "quota", "cors", "lifecycle", "public", "metrics", "activity", "keys", "cp", "sync", "presign"],
+  registry: ["login", "logout", "claim", "ls", "create", "info", "rm", "rename", "archive", "unarchive", "visibility", "description", "readme", "block-critical", "tags", "immutable", "tokens", "access", "orgs", "build", "builds", "triggers", "scan", "sbom", "trash", "cleanup", "webhooks"],
+}
+const KEYS_SUBS = ["ls", "create", "rotate", "disable", "enable", "revoke", "info"]
+function lev(a: string, b: string) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[b.length]
+}
+// The nearest name within 2 edits; the first in list order wins a tie.
+function nearest(word: string, list: string[]) {
+  let best: string | undefined, bd = 3
+  for (const x of list) { const d = lev(word, x); if (d < bd) { bd = d; best = x } }
+  return best
+}
+function unknownCommand(word: string): never {
+  const h = nearest(word, COMMANDS())
+  console.error(`nimbus: '${word}' is not a command.${h ? ` Did you mean '${h}'?` : ""}\nRun 'nimbus help' for the list.`)
+  throw new Fail("", 2)
+}
+function unknownSub(typed: string, word: string, list: string[]): never {
+  const h = nearest(word, list)
+  console.error(`nimbus ${typed}: '${word}' is not a command.${h ? ` Did you mean '${h}'?` : ""}\nRun 'nimbus help ${typed}'.`)
+  throw new Fail("", 2)
+}
+// The most specific page: s3 cp -> buckets-cp, else buckets.
+function helpPage(words: string[]) {
+  const w = words.slice(0, 3).map((x, i) => (i === 0 && x === "s3" ? "buckets" : x))
+  for (let n = w.length; n > 0; n--) { const p = HELP_PAGES[w.slice(0, n).join("-")]; if (p) return p }
+  return HELP_PAGES.index
+}
+function helpCmd(words: string[]) {
+  if (words.length) {
+    if (!COMMANDS().includes(words[0])) unknownCommand(words[0])
+    const subs = SUBS[words[0] === "s3" ? "buckets" : words[0]]
+    if (subs && words[1] && !subs.includes(words[1])) unknownSub(words[0], words[1], subs)
+  }
+  process.stdout.write(helpPage(words))
+}
+// A command that needs a subcommand: its page on stderr, exit 2.
+function needSub(...words: string[]): never {
+  process.stderr.write(helpPage(words))
+  throw new Fail("", 2)
+}
+
+// ---- whoami ----
+async function whoami(flags: Record<string, string>) {
+  const c = ctx(flags)
+  const w = (await (await call(c, "GET", "/whoami")).json()) as any
+  if (flags.json) return pjson(w)
+  if (w.type !== "user" || !w.access) return console.log(`${w.type === "machine" ? "token" : w.email || w.name} (${w.type}) on ${c.server}`)
+  const sz = sizeOf(flags)
+  const u = w.usage ?? {}
+  console.log(`${w.email ?? w.name}${w.email && w.name ? ` (${w.name})` : ""}`)
+  kv([
+    ["server", `${w.server ?? c.server}${w.version ? ` (Nimbus ${w.version})` : ""}`],
+    ["cli", CLI_VERSION],
+    ["device", [w.device, w.signedInAt && `signed in ${when(w.signedInAt)}`].filter(Boolean).join(", ") || "-"],
+    ["expires", w.expiresAt ? when(w.expiresAt) : "never"],
+  ], 9)
+  console.log("\naccess")
+  for (const s of ["files", "secrets", "buckets", "registry"]) {
+    const a = w.access[s] ?? { ok: false, reason: "" }
+    console.log(a.ok ? `  ✓ ${s}` : `  ✗ ${s.padEnd(8)}   ${a.reason}`.trimEnd())
+  }
+  console.log("\nusage")
+  const r = u.registry ?? {}
+  kv([
+    ["storage", !u.quota ? `${sz(u.used ?? 0)} (no limit)` : `${sz(u.used ?? 0)} of ${sz(u.quota)} (${Math.round(((u.used ?? 0) * 100) / u.quota)}%)`],
+    ["buckets", String(u.buckets ?? 0)],
+    ["registry", r.namespace == null ? "no name yet" : `${r.namespace}, ${r.repos ?? 0} repositories, ${sz(r.used ?? 0)}${r.quota != null ? ` of ${sz(r.quota)}` : ""}`],
+  ].map(([k, v]) => ["  " + k, v]) as [string, string][], 12)
+}
+
+// ---- buckets ----
+async function getBucket(c: Ctx, name: string): Promise<any> {
+  try { return await bapi(c, "GET", `/buckets/${enc(name)}`) } catch (e) {
+    if (e instanceof HttpFail && e.status === 404) throw new Fail(`No bucket named ${name}.`)
+    throw e
+  }
+}
+const canWrite = (b: any, name: string) => { if (b.role === "viewer") throw new Fail(`Your role on ${name} is viewer, so it is read only.`) }
+// s3://BUCKET/KEY or BUCKET/KEY. `slash`: the key ended in "/" (a prefix).
+function s3Arg(a: string) {
+  const r = a.startsWith("s3://") ? a.slice(5) : a
+  const i = r.indexOf("/")
+  const bucket = i < 0 ? r : r.slice(0, i)
+  const parts = (i < 0 ? "" : r.slice(i + 1).replace(/^\/+/, "")).split("/")
+  const slash = parts.length > 1 && parts[parts.length - 1] === ""
+  const segs = parts.filter((s, k) => !(k === parts.length - 1 && s === ""))
+  if (!bucket) throw new Fail("Name a bucket: s3://BUCKET/KEY.", 2)
+  if (segs.some((s) => s === "" || s === "..")) throw new Fail(`${a} has an empty part or "..".`, 2)
+  return { bucket, key: segs.join("/"), slash }
+}
+const s3url = (bucket: string, key: string) => `s3://${bucket}${key ? "/" + key : ""}`
+async function listObjs(c: Ctx, bucket: string, prefix: string) {
+  const out: any[] = []
+  let cursor = ""
+  do {
+    const r = await bapi(c, "GET", `/buckets/${enc(bucket)}/objects?prefix=${enc(prefix)}${cursor ? `&cursor=${enc(cursor)}` : ""}`)
+    out.push(...r.items)
+    cursor = r.next ?? ""
+  } while (cursor)
+  return out
+}
+// The file or folder at KEY, walking down from the bucket's folder; null when it isn't there.
+async function lookup(c: Ctx, b: any, key: string): Promise<{ kind: "file" | "folder"; id: string; size: number } | null> {
+  if (!key) return { kind: "folder", id: b.nodeId, size: 0 }
+  const segs = key.split("/")
+  let acc = ""
+  for (let i = 0; i < segs.length; i++) {
+    const items = await listObjs(c, b.name, acc)
+    const want = acc + segs[i]
+    if (i === segs.length - 1) {
+      const f = items.find((x) => !x.folder && x.key === want)
+      if (f) return { kind: "file", id: f.nodeId, size: f.size }
+      const d = items.find((x) => x.folder && x.key === want + "/")
+      return d ? { kind: "folder", id: d.nodeId, size: 0 } : null
+    }
+    if (!items.some((x) => x.folder && x.key === want + "/")) return null
+    acc = want + "/"
+  }
+  return null
+}
+async function treeOf(c: Ctx, id: string) {
+  const t = (await bapi(c, "GET", `/tree?folder=${id}`)) as { entries: TreeEntry[]; truncated: boolean }
+  if (t.truncated) throw new Fail("That folder is too big to handle in one go.")
+  return t.entries
+}
+
+const PERMS = ["list", "read", "write", "delete"]
+function parseSize(v: string) {
+  const m = /^(\d+(?:\.\d+)?)\s*([a-z]*)$/i.exec(v.trim())
+  const u: Record<string, number> = { "": 1, B: 1, K: 1024, KB: 1024, M: 1024 ** 2, MB: 1024 ** 2, G: 1024 ** 3, GB: 1024 ** 3, T: 1024 ** 4, TB: 1024 ** 4, P: 1024 ** 5, PB: 1024 ** 5 }
+  if (!m || !(m[2].toUpperCase() in u)) throw new Fail("SIZE is like 500MB, 10GB or off.", 2)
+  return Math.floor(Number(m[1]) * u[m[2].toUpperCase()])
+}
+const ruleText = (n: number) => (n ? plural(n, "rule") : "none")
+
+async function keyOf(c: Ctx, id: string) {
+  const keys = ((await bapi(c, "GET", "/s3-keys")) as { keys: any[] }).keys
+  const m = keys.filter((k) => k.id === id || (id.length >= 4 && k.id.startsWith(id)) || k.accessKeyId === id || k.name === id)
+  if (!m.length) throw new Fail(`No key matches ${id}.`)
+  const exact = m.find((k) => k.id === id)
+  if (m.length > 1 && !exact) throw new Fail(`${id} matches more than one key. Use the full id.`)
+  return exact ?? m[0]
+}
+
+// The secret of a new or rotated key: the block, --env lines or an AWS profile; --save-to-secret keeps it in Secrets.
+// --save-to-secret is checked before a key is made, so a bad one never costs a secret.
+function saveTarget(flags: Record<string, string>) {
+  const keep = flags["save-to-secret"]
+  if (!keep) return null
+  const [project, env, ...rest] = keep.split("/")
+  if (!project || !env || rest.length) throw new Fail("--save-to-secret is PROJECT/ENV.", 2)
+  return { project, env }
+}
+// The new key as asked; with --save-to-secret it goes into Secrets too and the secret row is left out
+// (unless --env or --aws-profile asked for it). A failed save prints the key in full and exits 1.
+async function keyOut(c: Ctx, flags: Record<string, string>, verb: string, name: string, r: any) {
+  const t = saveTarget(flags)
+  let saved = "", err = ""
+  if (t) {
+    try {
+      const res = await call(c, "POST", "/secrets", { body: { ...t, path: "/", set: { S3_ACCESS_KEY_ID: r.accessKeyId, S3_SECRET_ACCESS_KEY: r.secret, S3_ENDPOINT: r.endpoint } } })
+      saved = res.status === 202 ? `waiting for approval in ${flags["save-to-secret"]}` : `saved to ${flags["save-to-secret"]} as S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_ENDPOINT`
+    } catch (e) {
+      err = (e as Error).message
+    }
+  }
+  const hide = !!saved && !flags.env && !flags["aws-profile"]
+  if (flags.json) pjson(r)
+  else if (flags.env) console.log(`AWS_ACCESS_KEY_ID=${r.accessKeyId}\nAWS_SECRET_ACCESS_KEY=${r.secret}\nAWS_ENDPOINT_URL=${r.endpoint}\nAWS_REGION=${r.region}`)
+  else if (flags["aws-profile"]) console.log(`[${flags["aws-profile"]}]\naws_access_key_id = ${r.accessKeyId}\naws_secret_access_key = ${r.secret}\nregion = ${r.region}\nendpoint_url = ${r.endpoint}`)
+  else {
+    console.log(`${verb} key ${name} (${id8(r.id)})`)
+    kv([["access key id", r.accessKeyId], ...(hide ? [] : [["secret access key", r.secret] as [string, string]]), ["endpoint", r.endpoint], ["region", r.region]], 19)
+  }
+  if (!hide) console.error("The secret is shown once. Keep it now.")
+  if (err) throw new Fail(err)
+  if (saved) (flags.json ? console.error : console.log)(saved)
+}
+
+const actRow = (r: any, sz: (n: number) => string) => [when(r.at), r.op, dash(r.status), r.bytes == null ? "-" : sz(r.bytes), r.keyName ?? "-", r.ip ?? "-", r.objectKey ?? "-"]
+const ACT_HEAD = ["TIME", "OP", "STATUS", "BYTES", "KEY", "IP", "OBJECT"]
+
+async function keysCmd(c: Ctx, flags: Record<string, string>, pos: string[], typed: string) {
+  const sub = pos[2]
+  if (!sub) needSub("buckets", "keys")
+  const sz = sizeOf(flags)
+  const ID_USAGE: Record<string, string> = { rotate: "rotate ID [--grace 0|1h|24h|7d] [--yes]", revoke: "revoke ID [--yes]" }
+  const idArg = () => { if (pos.length !== 4) throw new Fail(`Usage: nimbus buckets keys ${ID_USAGE[sub] ?? `${sub} ID`}`, 2); return keyOf(c, pos[3]) }
+  if (!KEYS_SUBS.includes(sub)) unknownSub(`${typed} keys`, sub, KEYS_SUBS)
+  if (sub === "ls") {
+    const r = await bapi(c, "GET", "/s3-keys")
+    if (flags.json) return pjson(r)
+    if (!r.keys.length) return console.log("No access keys.")
+    table([["ID", "NAME", "ACCESS KEY", "PERMS", "BUCKETS", "EXPIRES", "LAST USED", "STATUS"], ...r.keys.map((k: any) => [id8(k.id), k.name, k.accessKeyId, csv(k.perms), k.allBuckets ? "all" : csv(k.buckets), k.expiresAt ? day(k.expiresAt) : "never", k.lastUsedAt ? when(k.lastUsedAt) : "never", k.disabled ? "disabled" : k.expired ? "expired" : "active"])])
+    return
+  }
+  if (sub === "create") {
+    if (pos.length > 3) throw new Fail("Usage: nimbus buckets keys create [--bucket NAME]... [--all] [--read-only | --perms list,read,write,delete] [--prefix P] [--ip CIDR]... [--expires 30d|12h|YYYY-MM-DD|never] [--name N] [--env | --aws-profile NAME] [--save-to-secret PROJECT/ENV]", 2)
+    const buckets = (flags.bucket ?? "").split(",").filter(Boolean)
+    if (!buckets.length && !flags.all) throw new Fail("Pick --bucket NAME (repeat it) or --all.", 2)
+    if (flags.perms && flags["read-only"]) throw new Fail("Use --read-only or --perms, not both.", 2)
+    const perms = flags["read-only"] ? ["list", "read"] : flags.perms ? flags.perms.split(",").filter(Boolean) : PERMS
+    if (!perms.length || perms.some((p) => !PERMS.includes(p))) throw new Fail("--perms is list, read, write and delete, comma-separated.", 2)
+    let expiry = "never"
+    const ex = flags.expires ?? "never"
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ex)) expiry = ex
+    else if (ex !== "never") {
+      if (!/^\d+[mhd]$/.test(ex)) throw new Fail("--expires is like 30d, 12h, 2027-01-31 or never.", 2)
+      expiry = day(new Date(Date.now() + durationMinutes(ex, "--expires") * 60000).toISOString())
+    }
+    if (flags.env && flags["aws-profile"]) throw new Fail("Use --env or --aws-profile, not both.", 2)
+    saveTarget(flags)
+    const name = flags.name ?? "nimbus cli"
+    const ips = (flags.ip ?? "").split(",").filter(Boolean)
+    const r = await bapi(c, "POST", "/s3-keys", { name, perms, ...(flags.all ? { allBuckets: true } : { buckets }), expiry, ...(flags.prefix ? { prefix: flags.prefix } : {}), ...(ips.length ? { allowedIps: ips } : {}) })
+    return keyOut(c, flags, "created", name, r)
+  }
+  const grace = flags.grace ?? "24h"
+  const secs: Record<string, number> = { "0": 0, "1h": 3600, "24h": 86400, "7d": 604800 }
+  if (sub === "rotate" && !(grace in secs)) throw new Fail("--grace is 0, 1h, 24h or 7d.", 2)
+  if (sub === "rotate" && flags.env && flags["aws-profile"]) throw new Fail("Use --env or --aws-profile, not both.", 2)
+  if (sub === "rotate") saveTarget(flags)
+  const k = await idArg()
+  const label = `${k.name} (${id8(k.id)})`
+  if (sub === "rotate") {
+    await ask(flags, `Rotate key ${label}? The old secret stops working ${grace === "0" ? "now" : `in ${grace}`}.`)
+    return keyOut(c, flags, "rotated", k.name, await bapi(c, "POST", `/s3-keys/${k.id}/rotate`, { graceSeconds: secs[grace] }))
+  }
+  if (sub === "disable" || sub === "enable") return said(flags, await bapi(c, "PATCH", `/s3-keys/${k.id}`, { disabled: sub === "disable" }), `${sub}d key ${label}`)
+  if (sub === "revoke") {
+    await ask(flags, `Revoke key ${label}? Anything using it stops working.`)
+    return said(flags, await bapi(c, "DELETE", `/s3-keys/${k.id}`), `revoked key ${label}`)
+  }
+  const r = await bapi(c, "GET", `/s3-keys/${k.id}`)
+  if (flags.json) return pjson(r)
+  const x = r.key
+  kv([
+    ["id", x.id], ["name", x.name], ["access key", x.accessKeyId], ["perms", csv(x.perms)], ["buckets", x.allBuckets ? "all" : csv(x.buckets)],
+    ["prefix", dash(x.prefix)], ["addresses", x.allowedIps?.length ? csv(x.allowedIps) : "any"],
+    ["status", x.disabled ? "disabled" : x.expired ? "expired" : "active"], ["expires", x.expiresAt ? when(x.expiresAt) : "never"],
+    ["created", when(x.createdAt)], ["rotated", x.rotatedAt ? when(x.rotatedAt) : "never"],
+    ...(x.oldSecretUntil ? [["old secret", `works until ${when(x.oldSecretUntil)}`] as [string, string]] : []),
+    ["last used", x.lastUsedAt ? `${when(x.lastUsedAt)} from ${x.lastIp ?? "-"}` : "never"],
+    ["requests", `${r.points.reduce((n: number, p: any) => n + p.reads + p.writes + p.lists + p.deletes, 0)} in the last 7 days`],
+  ], 13)
+  if (r.rows?.length) { console.log(); table([ACT_HEAD, ...r.rows.map((a: any) => actRow(a, sz))]) }
+}
+
+// Two sides of cp/sync: s3:// marks the bucket side; without it, a path that exists here is local.
+function sides(a: string, b: string) {
+  if (a.startsWith("s3://") && b.startsWith("s3://")) throw new Fail("Copy between buckets isn't supported.", 2)
+  const up = b.startsWith("s3://") || (!a.startsWith("s3://") && existsSync(a))
+  return up ? { up, local: a, remote: b } : { up, local: b, remote: a }
+}
+
+async function s3Ls(c: Ctx, flags: Record<string, string>, arg: string) {
+  const { bucket, key } = s3Arg(arg)
+  await getBucket(c, bucket)
+  const prefix = key ? key + "/" : ""
+  const files: [string, number][] = []
+  const dirs: string[] = []
+  if (flags.recursive) {
+    const walk = async (p: string) => { for (const i of await listObjs(c, bucket, p)) i.folder ? await walk(i.key) : files.push([i.key, i.size]) }
+    await walk(prefix)
+  } else {
+    for (const i of await listObjs(c, bucket, prefix)) i.folder ? dirs.push(i.key.slice(prefix.length)) : files.push([i.key.slice(prefix.length), i.size])
+  }
+  if (!files.length && !dirs.length && key) {
+    const f = await lookup(c, { name: bucket, nodeId: "" }, key)
+    if (f?.kind === "file") files.push([flags.recursive ? key : key.split("/").pop()!, f.size])
+  }
+  dirs.sort(bcmp)
+  files.sort((a, b) => bcmp(a[0], b[0]))
+  for (const d of dirs) console.log(`d\t-\t${d}`)
+  for (const [k, s] of files) console.log(`f\t${s}\t${k}`)
+}
+
+async function s3Cp(c: Ctx, flags: Record<string, string>, pos: string[]) {
+  if (!pos[2] || !pos[3]) throw new Fail("Usage: nimbus buckets cp SRC DST [--recursive]", 2)
+  stray(pos, 4, "Usage: nimbus buckets cp SRC DST [--recursive]", false)
+  const s = sides(pos[2], pos[3])
+  const { bucket, key, slash } = s3Arg(s.remote)
+  const b = await getBucket(c, bucket)
+  if (s.up) {
+    canWrite(b, bucket)
+    let st
+    try { st = statSync(s.local) } catch { throw new Fail(`No such file or folder: ${s.local}`, 2) }
+    let jobs: Job[]
+    if (st.isDirectory()) {
+      if (!flags.recursive) throw new Fail(`${s.local} is a folder. Add --recursive.`, 2)
+      jobs = collect([s.local], "", { photos: false, takeout: false, albums: false })
+      const root = basename(resolve(s.local)) + "/"
+      jobs.forEach((j) => { j.remote = rjoin(key, j.remote.slice(root.length)) })
+    } else {
+      jobs = collect([s.local], "", { photos: false, takeout: false, albums: false })
+      if (!key || slash) jobs[0].remote = rjoin(key, basename(s.local))
+      else jobs[0].remote = key
+    }
+    jobs.forEach((j) => { j.scope = b.nodeId })
+    return summary(jobs.length ? await uploadAll(c, jobs, { n: jobsOf(flags), skip: false, photos: false, conflict: "version", parent: b.nodeId, show: (r) => s3url(bucket, r) }) : { uploaded: 0, skipped: 0, failed: 0 })
+  }
+  const node = await lookup(c, b, key)
+  if (!node) throw new Fail(`${s3url(bucket, key)} isn't there.`)
+  const n = { downloaded: 0, skipped: 0, failed: 0 }
+  const get = async (id: string, dest: string, size: number, v?: string | null) => {
+    try { await fetchTo(c, id, dest, size, v); n.downloaded++; console.log(`downloaded ${dest} (${size})`) } catch (e) { n.failed++; console.log(`failed ${dest}: ${(e as Error).message}`) }
+  }
+  if (node.kind === "file") {
+    await get(node.id, existsSync(s.local) && statSync(s.local).isDirectory() ? join(s.local, basename(key)) : s.local, node.size)
+  } else {
+    if (!flags.recursive) throw new Fail(`${s3url(bucket, key)} is a folder. Add --recursive.`, 2)
+    for (const e of await treeOf(c, node.id)) {
+      if (!safeRel(e.path)) { n.failed++; console.log(`failed ${e.path}: unsafe path from the server`); continue }
+      const dest = join(s.local, ...e.path.split("/"))
+      // A folder is checked as if it held a file, so its own name may not be a link either.
+      try { safeLocal(s.local, e.kind === "folder" ? `${e.path}/x` : e.path) } catch (err) {
+        if (e.kind === "file") { n.failed++; console.log(`failed ${dest}: ${(err as Error).message}`) }
+        continue
+      }
+      if (e.kind === "folder") { mkdirSync(dest, { recursive: true }); continue }
+      if (existsSync(dest) && statSync(dest).size === e.size) { n.skipped++; console.log(`skipped ${dest}`); continue }
+      await get(e.id, dest, e.size, e.versionId)
+    }
+  }
+  console.log(`${n.downloaded} downloaded, ${n.skipped} skipped, ${n.failed} failed`)
+  if (n.failed) process.exitCode = 1
+}
+
+async function s3Sync(c: Ctx, flags: Record<string, string>, pos: string[]) {
+  const usage = "Usage: nimbus buckets sync SRC DST [--delete] [--dry-run] [--exclude PAT]..."
+  if (!pos[2] || !pos[3]) throw new Fail(usage, 2)
+  stray(pos, 4, usage, false)
+  const s = sides(pos[2], pos[3])
+  const { bucket, key } = s3Arg(s.remote)
+  const b = await getBucket(c, bucket)
+  const ex = splitExclude(flags.exclude)
+  const dry = !!flags["dry-run"]
+  const isDir = existsSync(s.local) && statSync(s.local).isDirectory()
+  if (s.up ? !isDir : existsSync(s.local) && !isDir) throw new Fail(`Not a folder: ${s.local}`, 2)
+  const node = await lookup(c, b, key)
+  if (node?.kind === "file") throw new Fail(`${s3url(bucket, key)} is a file.`, 2)
+  if (s.up) {
+    canWrite(b, bucket)
+    const ign = makeIgnore(s.local, ex)
+    const top = resolve(s.local)
+    const jobs = collect([s.local], "", { photos: false, takeout: false, albums: false, strict: true, skip: (abs, isDir) => ign(relative(top, abs).split(sep).join("/"), isDir) })
+    const root = basename(top) + "/"
+    jobs.forEach((j) => { j.remote = j.remote.slice(root.length); j.scope = b.nodeId })
+    await pool(jobs, jobsOf(flags), async (j) => { j.sha = await sha256File(j.local).catch(() => { throw new Fail(`Can't read ${j.local}. Nothing was changed.`) }) })
+    const remote = node ? (await treeOf(c, node.id)).filter((e) => !ign(e.path, e.kind === "folder")) : []
+    const d = syncDiff(jobs.map((j) => ({ rel: j.remote, sha: j.sha!, size: j.size })), remote)
+    if (!flags.delete) d.trash = []
+    const full = (p: string) => rjoin(key, p)
+    const url = (p: string) => s3url(bucket, full(p))
+    if (dry) {
+      d.trash.forEach((t) => console.log(`would trash ${url(t.path)}`))
+      d.upload.forEach((p) => console.log(`would upload ${url(p)}`))
+      return console.log(`dry run: ${d.upload.length} to upload, ${d.trash.length} to trash`)
+    }
+    if (d.trash.length) await ask(flags, `Move ${d.trash.length} item(s) under ${s3url(bucket, key)}/ to the Trash?`, d.trash.map((t) => url(t.path)))
+    for (let i = 0; i < d.trash.length; i += 1000) {
+      const chunk = d.trash.slice(i, i + 1000)
+      await bapi(c, "POST", "/items/trash", { ids: chunk.map((t) => t.id) })
+      chunk.forEach((t) => console.log(`trashed ${url(t.path)}`))
+    }
+    const up = new Set(d.upload)
+    const todo = jobs.filter((j) => up.has(j.remote)).map((j) => ({ ...j, remote: full(j.remote) }))
+    const n = todo.length ? await uploadAll(c, todo, { n: jobsOf(flags), skip: false, photos: false, conflict: "version", parent: b.nodeId, show: (r) => s3url(bucket, r) }) : { uploaded: 0, skipped: 0, failed: 0 }
+    console.log(`${n.uploaded} uploaded, ${d.trash.length} trashed, ${n.failed} failed`)
+    if (n.failed) process.exitCode = 1
+    return
+  }
+  if (!node) throw new Fail(`${s3url(bucket, key)} isn't there.`)
+  const exists = existsSync(s.local)
+  const ign = exists ? makeIgnore(s.local, ex) : ignoreRules(ex)
+  const src = (await treeOf(c, node.id)).filter((e) => !ign(e.path, e.kind === "folder"))
+  const have = exists ? scanLocal(resolve(s.local), ign).files : new Map<string, LEnt>()
+  const srcFiles = src.filter((e) => e.kind === "file")
+  const names = new Set(srcFiles.map((e) => e.path))
+  const dirs = new Set(srcFiles.flatMap((e) => e.path.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))
+  const gone = flags.delete ? [...have.keys()].filter((p) => !(have.get(p)!.kind === "file" ? names : dirs).has(p)).sort() : []
+  const del = gone.filter((p) => !gone.some((q) => p.startsWith(q + "/")))
+  const copy: TreeEntry[] = []
+  for (const e of srcFiles) {
+    const l = have.get(e.path)
+    if (l && l.kind === "file" && l.size === e.size && (!e.sha256 || (await sha256File(l.abs)) === e.sha256)) continue
+    copy.push(e)
+  }
+  const at = (p: string) => join(s.local, ...p.split("/"))
+  if (dry) {
+    del.forEach((p) => console.log(`would delete ${at(p)}`))
+    copy.forEach((e) => console.log(`would download ${at(e.path)}`))
+    return console.log(`dry run: ${copy.length} to download, ${del.length} to delete`)
+  }
+  if (del.length) await ask(flags, `Delete ${del.length} item(s) in ${s.local} for good?`, del.map(at))
+  for (const p of del) { rmSync(at(p), { recursive: true, force: true }); console.log(`deleted ${at(p)}`) }
+  let ok = 0, failed = 0
+  for (const e of copy) {
+    try { await fetchTo(c, e.id, safeLocal(s.local, e.path), e.size, e.versionId); ok++; console.log(`downloaded ${at(e.path)} (${e.size})`) } catch (err) { failed++; console.log(`failed ${at(e.path)}: ${(err as Error).message}`) }
+  }
+  console.log(`${ok} downloaded, ${del.length} deleted, ${failed} failed`)
+  if (failed) process.exitCode = 1
+}
+
+async function s3Rm(c: Ctx, flags: Record<string, string>, pos: string[]) {
+  if (!pos[2]) throw new Fail("Usage: nimbus buckets rm s3://BUCKET/KEY [--recursive] [--yes]", 2)
+  stray(pos, 3, "Usage: nimbus buckets rm s3://BUCKET/KEY [--recursive] [--yes]", false)
+  const { bucket, key } = s3Arg(pos[2])
+  const b = await getBucket(c, bucket)
+  canWrite(b, bucket)
+  const trash = (ids: string[]) => bapi(c, "POST", "/items/trash", { ids })
+  const node = await lookup(c, b, key)
+  if (!node) throw new Fail(`${s3url(bucket, key)} isn't there.`)
+  if (node.kind === "file") return said(flags, await trash([node.id]), `trashed ${s3url(bucket, key)}`)
+  if (!flags.recursive) throw new Fail(`${s3url(bucket, key)} is a folder. Add --recursive.`, 2)
+  if (!key) {
+    const top = await listObjs(c, bucket, "")
+    if (top.length) await ask(flags, `Move ${top.length} item(s) under s3://${bucket}/ to the Trash?`, top.slice(0, 10).map((i) => i.key))
+    for (const i of top) { await trash([i.nodeId]); console.log(`trashed ${s3url(bucket, i.key)}`) }
+    return
+  }
+  const files = (await treeOf(c, node.id)).filter((e) => e.kind === "file")
+  await ask(flags, `Move ${files.length} item(s) under ${s3url(bucket, key)}/ to the Trash?`, files.slice(0, 10).map((e) => e.path))
+  said(flags, await trash([node.id]), `trashed ${s3url(bucket, key)}/`)
+}
+
+async function bucketsCmd(flags: Record<string, string>, pos: string[]) {
+  const typed = pos[0]
+  const sub = pos[1]
+  if (!sub) needSub("buckets")
+  if (!SUBS.buckets.includes(sub)) unknownSub(typed, sub, SUBS.buckets)
+  const c = ctx(flags)
+  const sz = sizeOf(flags)
+  const name = pos[2]
+  // MIN to N words in pos (the command and subcommand count), else the usage.
+  const need = (usage: string, n = 3, min = n) => { if (pos.length < min) throw new Fail(`Usage: nimbus buckets ${usage}`, 2); stray(pos, n, `Usage: nimbus buckets ${usage}`, false) }
+  const bn = () => enc(name)
+  const patch = (body: unknown) => bapi(c, "PATCH", `/buckets/${bn()}/settings`, body)
+  switch (sub) {
+    case "ls": {
+      if (name) return s3Ls(c, flags, name)
+      const r = await bapi(c, "GET", "/buckets")
+      if (flags.json) return pjson(r)
+      if (!r.buckets.length) return console.log("No buckets.")
+      return table([["NAME", "SIZE", "OBJECTS", "ROLE", "OWNER", "CREATED"], ...r.buckets.map((x: any) => [x.name, sz(x.bytes), String(x.objects), x.gone ? "hidden" : x.role, x.owner ?? "-", when(x.createdAt)])])
+    }
+    case "create": {
+      need("create NAME [--quiet]")
+      const r = await bapi(c, "POST", "/buckets", { name, quiet: !!flags.quiet })
+      return said(flags, r, `created bucket ${r.name ?? name}`)
+    }
+    case "mark": {
+      need("mark PATH --name NAME [--quiet]")
+      if (!flags.name) throw new Fail("--name is needed.", 2)
+      const p = cleanRemote(name)
+      const n = await resolveRemote(c, p)
+      if (!n) throw new Fail(`/${p} isn't in My files.`)
+      if (n.kind !== "folder" || !n.id) throw new Fail(`/${p} isn't a folder.`)
+      return said(flags, await bapi(c, "POST", "/buckets", { name: flags.name, nodeId: n.id, quiet: !!flags.quiet }), `marked /${p} as bucket ${flags.name}`)
+    }
+    case "rm":
+      if (name && (name.startsWith("s3://") || name.includes("/"))) return s3Rm(c, flags, pos)
+    // fall through: a bucket name
+    case "unmark": {
+      need(`${sub} NAME [--yes]`)
+      await ask(flags, `Stop using ${name} as an S3 bucket? Its files stay in My files.`)
+      return said(flags, await bapi(c, "DELETE", `/buckets/${bn()}`), `removed bucket ${name}`)
+    }
+    case "rename": {
+      need("rename OLD NEW", 4)
+      const r = await bapi(c, "PATCH", `/buckets/${bn()}`, { name: pos[3] })
+      said(flags, r, `renamed bucket ${name} -> ${pos[3]}`)
+      return console.error(`Apps that use ${name} must switch to ${pos[3]}.`)
+    }
+    case "quiet": {
+      need("quiet NAME on|off", 4)
+      const on = onOff(pos[3], "on", "off")
+      return said(flags, await bapi(c, "PATCH", `/buckets/${bn()}`, { quiet: on }), `${name} is ${on ? "" : "not "}quiet`)
+    }
+    case "info": {
+      need("info NAME")
+      const r = await getBucket(c, name)
+      if (flags.json) return pjson(r)
+      const cf = r.config ?? {}
+      const objs = plural(r.objects, "object")
+      return kv([
+        ["bucket", r.name], ["folder", r.path], ["role", r.role],
+        ...(r.owner ? [["owner", r.owner] as [string, string]] : []),
+        ["size", `${sz(r.bytes)}, ${objs}${r.allBytes > r.bytes ? ` (${sz(r.allBytes)} with old versions)` : ""}`],
+        ["quiet", r.quiet ? "on" : "off"], ["quota", cf.quotaBytes ? sz(cf.quotaBytes) : "none"], ["public", cf.publicUrl ? cf.publicUrl : "off"],
+        ["cors", ruleText(cf.cors?.length ?? 0)], ["lifecycle", ruleText(cf.lifecycle?.length ?? 0)],
+        ["created", when(r.createdAt)], ["endpoint", r.endpoint], ["region", r.region],
+      ])
+    }
+    case "quota": {
+      need("quota NAME SIZE|off", 4)
+      const bytes = pos[3] === "off" ? null : parseSize(pos[3])
+      return said(flags, await patch({ quotaBytes: bytes }), `quota for ${name}: ${bytes == null ? "off" : sz(bytes)}`)
+    }
+    case "cors":
+    case "lifecycle": {
+      need(`${sub} NAME FILE.json|-|--clear|--show`, 4, 3)
+      if (flags.show) return pjson(((await getBucket(c, name)).config?.[sub]) ?? [])
+      if (flags.clear) return said(flags, await patch({ [sub]: [] }), `cleared ${sub} for ${name}`)
+      if (!pos[3]) throw new Fail(`Usage: nimbus buckets ${sub} NAME FILE.json|-|--clear|--show`, 2)
+      let rules: unknown
+      try { rules = JSON.parse(readFileSync(pos[3] === "-" ? 0 : pos[3], "utf8")) } catch { throw new Fail(`${pos[3]} isn't valid JSON.`) }
+      if (!Array.isArray(rules)) throw new Fail(`${pos[3]} isn't valid JSON.`)
+      return said(flags, await patch({ [sub]: rules }), `set ${plural(rules.length, "rule")} of ${sub} for ${name}`)
+    }
+    case "public": {
+      need("public NAME on|off [--new-url]", 4)
+      const on = onOff(pos[3], "on", "off")
+      const r = await patch({ public: { on, ...(flags["new-url"] ? { regenerate: true } : {}) } })
+      return flags.json ? pjson(r) : console.log(on ? r.url : `public off for ${name}`)
+    }
+    case "metrics": {
+      need("metrics NAME [--range 24h|7d|30d|1y]")
+      const range = flags.range ?? "7d"
+      if (!["24h", "7d", "30d", "1y"].includes(range)) throw new Fail("--range is 24h, 7d, 30d or 1y.", 2)
+      const r = await bapi(c, "GET", `/buckets/${bn()}/metrics?range=${range}`)
+      if (flags.json) return pjson(r)
+      const t = r.totals, st = r.storage?.at(-1)
+      kv([
+        ["bucket", name], ["range", range],
+        ["requests", `${t.requests} (${t.reads} reads, ${t.writes} writes, ${t.lists} lists, ${t.deletes} deletes)`],
+        ["traffic", `in ${sz(t.bytesIn)}, out ${sz(t.bytesOut)}`], ["errors", `4xx ${t.e4xx}, 5xx ${t.e5xx}`],
+        ["storage", st ? `${sz(st.bytes)}, ${plural(st.objects, "object")}` : "-"],
+      ])
+      for (const [k, h, withBytes] of [["topKeys", "top keys", true], ["topIps", "top addresses", false], ["topAgents", "top clients", false]] as const)
+        if (r[k]?.length) {
+          console.log(`\n${h} (30 days)`)
+          table([["NAME", "REQUESTS", ...(withBytes ? ["TRAFFIC"] : [])], ...r[k].map((x: any) => [x.label, String(x.requests), ...(withBytes ? [sz(x.bytes)] : [])])])
+        }
+      return
+    }
+    case "activity": {
+      need("activity NAME [--limit N] [--errors] [--follow]")
+      const limit = Number(flags.limit ?? 20)
+      if (!/^\d+$/.test(flags.limit ?? "20") || limit < 1 || limit > 200) throw new Fail("--limit is 1 to 200.", 2)
+      const errs = flags.errors ? "&errorsOnly=1" : ""
+      const r = await bapi(c, "GET", `/buckets/${bn()}/activity?limit=${limit}${errs}`)
+      if (flags.json && !flags.follow) return pjson(r)
+      const flat = (x: any) => actRow(x, sz).join("  ")
+      if (!flags.follow) return r.rows.length ? table([ACT_HEAD, ...r.rows.map((x: any) => actRow(x, sz))]) : console.log("No activity.")
+      process.on("SIGINT", () => process.exit(0))
+      // ponytail: rows sharing the last row's millisecond can be missed (the server's since is strictly newer).
+      let since: string = r.rows[0]?.at ?? "" // none yet: the first poll returns whatever is new (no client clock)
+      r.rows.slice().reverse().forEach((x: any) => console.log(flat(x)))
+      for (;;) {
+        await sleep(2000)
+        try {
+          const n = await bapi(c, "GET", `/buckets/${bn()}/activity?limit=50${since ? `&since=${enc(since)}` : ""}${errs}`)
+          if (n.rows.length) { n.rows.slice().reverse().forEach((x: any) => console.log(flat(x))); since = n.rows[0].at }
+        } catch {}
+      }
+    }
+    case "keys": return keysCmd(c, flags, pos, typed)
+    case "cp": return s3Cp(c, flags, pos)
+    case "sync": return s3Sync(c, flags, pos)
+    case "presign": {
+      need("presign s3://BUCKET/KEY [--expires 1h]")
+      const { bucket, key } = s3Arg(name)
+      if (!key) throw new Fail(`Usage: nimbus buckets presign s3://BUCKET/KEY [--expires 1h]`, 2)
+      let secs = 0
+      try { secs = durationMinutes(flags.expires ?? "1h", "--expires") * 60 } catch {}
+      if (secs < 1 || secs > 604800) throw new Fail("--expires is like 90m, 12h or 7d, up to 7d.", 2)
+      const r = await bapi(c, "POST", `/buckets/${enc(bucket)}/presign`, { key, seconds: secs })
+      return flags.json ? pjson(r) : console.log(r.url)
+    }
+  }
+}
+
+// ---- registry ----
+const POLICY_KEYS: [string, string][] = [["keepLast", "keep-last"], ["untaggedDays", "untagged-days"], ["notPulledDays", "not-pulled-days"], ["keepPattern", "keep-pattern"], ["deletePattern", "delete-pattern"]]
+const policyText = (p: any) => POLICY_KEYS.filter(([k]) => p?.[k] != null && p[k] !== "").map(([k, n]) => `${n}=${p[k]}`).join(" ")
+const digest19 = (d: unknown) => String(d ?? "").slice(0, 19)
+const repoName = (a: string | undefined) => {
+  if (!a || !/^[^/:\s]+\/[^/:\s][^:\s]*$/.test(a)) throw new Fail("REPO is namespace/name.", 2)
+  return a
+}
+const repoTag = (a: string | undefined) => {
+  const i = (a ?? "").lastIndexOf(":")
+  const split = i > 0 && !a!.slice(i + 1).includes("/")
+  return { repo: repoName(split ? a!.slice(0, i) : a), tag: split ? a!.slice(i + 1) : "" }
+}
+const rq = (repo: string) => `?repo=${enc(repo)}`
+// An id, or a unique start of at least 8 characters, in a list already fetched.
+function pickId<T extends { id: string }>(list: T[], id: string, what: string): T {
+  const exact = list.find((x) => x.id === id)
+  if (exact) return exact
+  const m = id.length >= 8 ? list.filter((x) => x.id.startsWith(id)) : []
+  if (m.length > 1) throw new Fail(`${id} matches more than one ${what}.`, 2)
+  if (!m.length) throw new Fail(`No such ${what}: ${id}`)
+  return m[0]
+}
+const took = (b: any) => {
+  if (!b.finishedAt || !b.startedAt) return "-"
+  const s = Math.max(0, Math.round((Date.parse(b.finishedAt) - Date.parse(b.startedAt)) / 1000))
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
+}
+async function buildId(c: Ctx, id: string) {
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return id
+  return pickId(((await rapi(c, "GET", "/builds?limit=100")) as { builds: any[] }).builds, id, "build").id
+}
+const have = (tool: string) => !spawnSync(tool, ["--version"], { stdio: "ignore" }).error
+
+// Follow a build's log until it ends (rules in "Registry builds"); returns its final status and reason.
+async function followBuild(server: string, id: string, auth: Record<string, string>, out: (s: string) => void) {
+  let seq = -1
+  let status = ""
+  let reason: string | null = null
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      const ev = await fetch(`${server}/api/v1/registry/builds/${id}/events?from=${seq}`, { headers: auth })
+      if (!ev.ok || !ev.body) throw new Fail(`${ev.status}: could not follow the build.`)
+      let buf = ""
+      for await (const chunk of ev.body as unknown as AsyncIterable<Uint8Array>) {
+        buf += Buffer.from(chunk).toString("utf8")
+        let at
+        while ((at = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, at)
+          buf = buf.slice(at + 2)
+          const type = /^event: (.+)$/m.exec(frame)?.[1]
+          const data = /^data: (.+)$/m.exec(frame)?.[1]
+          if (!type || !data) continue
+          const d = JSON.parse(data)
+          if (type === "line") {
+            seq = d.seq
+            out(d.text)
+          } else if (type === "status") {
+            status = d.status
+            reason = d.reason
+          } else if (type === "end") return { status, reason }
+        }
+      }
+    } catch (e) {
+      if (e instanceof Fail) throw e
+    }
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+  throw new Fail("Lost the connection to the server. Check the build in the web app.")
+}
+const buildEnd = (r: { status: string; reason: string | null }) => {
+  if (r.status === "success") return true
+  console.error(`Build ${r.status}${r.reason ? `: ${r.reason}` : ""}`)
+  process.exitCode = 1
+  return false
+}
+
+const EXPIRY: Record<string, string> = { "30d": "30", "90d": "90", "365d": "365", never: "never" }
+async function registryLogin(c: Ctx, flags: Record<string, string>) {
+  const host = hostname()
+  const ex = flags.expires ?? "90d"
+  if (!(ex in EXPIRY)) throw new Fail("--expires is 30d, 90d, 365d or never.", 2)
+  const nod = !!flags["no-docker"]
+  if (!nod && !have("docker")) throw new Fail("docker isn't installed. Use --no-docker to print the token instead.")
+  const r = await rapi(c, "POST", "/login", { host, readOnly: !!flags["read-only"], expiresDays: ex === "never" ? null : Number(EXPIRY[ex]) })
+  if (nod) {
+    if (flags.json) pjson(r)
+    else console.log(r.token)
+    return console.error(`Use it with: docker login ${r.registry} -u nimbus`)
+  }
+  // With --json only the JSON goes to stdout.
+  const say = (s: string) => (flags.json ? console.error(s) : console.log(s))
+  for (const tool of ["docker", "podman"].filter(have)) {
+    const l = spawnSync(tool, ["login", r.registry, "-u", "nimbus", "--password-stdin"], { input: r.token, encoding: "utf8" })
+    if (l.status === 0) { say(`logged in to ${r.registry} with ${tool}`); continue }
+    if (tool === "podman") { console.error("nimbus: podman login failed."); continue }
+    process.stderr.write(`${l.stdout ?? ""}${l.stderr ?? ""}`)
+    await rapi(c, "DELETE", `/login?host=${enc(host)}`).catch(() => {})
+    throw new Fail("docker login failed.")
+  }
+  if (flags.json) pjson(r)
+  say(`token ${r.name}: ${r.access === "pull" ? "pull only" : "push+pull"}, ${r.expiresAt ? `expires ${day(r.expiresAt)}` : "never expires"}`)
+}
+async function registryLogout(c: Ctx, flags: Record<string, string>) {
+  const host = hostname()
+  const r = await rapi(c, "DELETE", `/login?host=${enc(host)}`)
+  for (const tool of ["docker", "podman"].filter(have)) spawnSync(tool, ["logout", r.registry], { stdio: "ignore" })
+  if (flags.json) return pjson(r)
+  if (r.revoked > 0) console.log(`revoked the token CLI on ${host}`)
+  console.log(`logged out of ${r.registry}`)
+}
+
+async function registryCmd(flags: Record<string, string>, pos: string[]) {
+  const sub = pos[1]
+  if (!sub) needSub("registry")
+  if (!SUBS.registry.includes(sub)) unknownSub(pos[0], sub, SUBS.registry)
+  const c = ctx(flags)
+  const sz = sizeOf(flags)
+  const a = pos.slice(2)
+  const usage = (u: string): never => { throw new Fail(`Usage: nimbus registry ${u}`, 2) }
+  // MIN to MAX words after the subcommand, else its usage.
+  const n = (min: number, max: number, u: string) => { if (a.length < min || a.length > max) usage(u) }
+  const list = (r: unknown) => flags.json && (pjson(r), true)
+  switch (sub) {
+    case "login": n(0, 0, "login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]"); return registryLogin(c, flags)
+    case "logout": n(0, 0, "logout"); return registryLogout(c, flags)
+    case "claim": {
+      n(1, 1, "claim NAME")
+      const ok = await rapi(c, "GET", `/name?name=${enc(a[0])}`)
+      if (ok.ok === false) throw new Fail(ok.error)
+      return said(flags, await rapi(c, "POST", "/name", { name: a[0] }), `claimed ${a[0]}`)
+    }
+    case "ls": {
+      const r = await rapi(c, "GET", "/repos")
+      if (list(r)) return
+      if (!r.repos.length) return console.log("No repositories.")
+      return table([["REPO", "ROLE", "VISIBILITY", "TAGS", "SIZE", "PUSHED"], ...r.repos.map((x: any) => [x.fullName, x.role, `${x.isPublic ? "public" : "private"}${x.archived ? " (archived)" : ""}`, String(x.tags), sz(x.bytes), when(x.pushedAt)])])
+    }
+    case "create": {
+      n(1, 1, "create REPO [--public] [--description TEXT]")
+      const repo = repoName(a[0])
+      return said(flags, await rapi(c, "POST", "/repos", { repo, public: !!flags.public, description: flags.description }), `created ${repo}`)
+    }
+    case "info": {
+      n(1, 1, "info REPO")
+      const repo = repoName(a[0])
+      const r = await rapi(c, "GET", `/repo${rq(repo)}`)
+      if (list(r)) return
+      const cleanup = r.policy ? `${policyText(r.policy)} (this repository)` : r.nsPolicy ? `${policyText(r.nsPolicy)} (registry name)` : "-"
+      return kv([
+        ["repo", r.fullName], ["visibility", r.isPublic ? "public" : "private"], ["role", r.role], ["description", dash(r.description)],
+        ["archived", r.archived ? "yes" : "no"], ["tags", String(r.tags)], ["size", sz(r.bytes)], ["immutable", dash(r.immutablePattern)],
+        ["block-critical", r.blockCritical ? "on" : "off"], ["cleanup", cleanup],
+        ...(r.moved ? [["moved", `was ${r.moved.from} until ${when(r.moved.until)}`] as [string, string]] : []),
+        ["readme", r.readme?.source === "custom" ? "custom" : r.readme?.source === "annotation" ? "from image" : "none"],
+      ])
+    }
+    case "rm": {
+      n(1, 1, "rm REPO [--yes]")
+      const repo = repoName(a[0])
+      const r = await rapi(c, "GET", `/repo${rq(repo)}`)
+      await ask(flags, `Delete ${repo} (${r.tags} tags, ${sz(r.bytes)})? It stays in Trash for 7 days.`)
+      return said(flags, await rapi(c, "DELETE", `/repo${rq(repo)}`), `deleted ${repo} (in Trash for 7 days)`)
+    }
+    case "rename": {
+      n(2, 2, "rename REPO NEW")
+      const repo = repoName(a[0])
+      const to = a[1].includes("/") ? a[1] : `${repo.split("/")[0]}/${a[1]}`
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, rename: to }), `renamed ${repo} to ${to} (the old name still works for 30 days)`)
+    }
+    case "archive":
+    case "unarchive": {
+      n(1, 1, `${sub} REPO`)
+      const repo = repoName(a[0])
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, archived: sub === "archive" }), `${sub}d ${repo}`)
+    }
+    case "visibility": {
+      n(2, 2, "visibility REPO public|private")
+      const repo = repoName(a[0])
+      const pub = onOff(a[1], "public", "private")
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, public: pub }), `${repo} is now ${pub ? "public" : "private"}`)
+    }
+    case "description": {
+      n(2, 2, "description REPO TEXT")
+      const repo = repoName(a[0])
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, description: a[1] }), `updated ${repo}`)
+    }
+    case "readme": {
+      n(1, 2, "readme REPO [FILE|-|--clear]")
+      const repo = repoName(a[0])
+      if (flags.clear) return said(flags, await rapi(c, "PATCH", "/repo", { repo, readme: null }), `reset the README of ${repo}`)
+      if (a[1] === undefined) {
+        const r = await rapi(c, "GET", `/repo${rq(repo)}`)
+        if (list(r)) return
+        return void (r.readme?.markdown && process.stdout.write(r.readme.markdown))
+      }
+      let text: string
+      try { text = readFileSync(a[1] === "-" ? 0 : a[1], "utf8") } catch { throw new Fail(`Can't read ${a[1]}.`) }
+      if (Buffer.byteLength(text) > 65536) throw new Fail("The README can be 64 KB at most.", 2)
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, readme: text }), `updated the README of ${repo}`)
+    }
+    case "block-critical": {
+      n(2, 2, "block-critical REPO on|off")
+      const repo = repoName(a[0])
+      const on = onOff(a[1], "on", "off")
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, blockCritical: on }), on ? `${repo} blocks pulls of images with critical findings` : `${repo} no longer blocks pulls`)
+    }
+    case "tags": {
+      if (a[0] === "rm") {
+        if (a.length < 2) usage("tags rm REPO:TAG... [--yes]")
+        const t = a.slice(1).map(repoTag)
+        if (t.some((x) => !x.tag)) throw new Fail("Name a tag: REPO:TAG.", 2)
+        const repo = t[0].repo
+        if (t.some((x) => x.repo !== repo)) throw new Fail("Name one repository.", 2)
+        const tags = t.map((x) => x.tag)
+        await ask(flags, `Delete ${tags.length} tag(s) from ${repo}: ${tags.join(", ")}`)
+        const all = { deleted: [] as string[], skipped: [] as { tag: string; error: string }[] }
+        for (let i = 0; i < tags.length; i += 200) {
+          const r = await rapi(c, "POST", "/tags/delete", { repo, tags: tags.slice(i, i + 200) })
+          all.deleted.push(...r.deleted)
+          all.skipped.push(...r.skipped)
+        }
+        if (flags.json) pjson(all)
+        else {
+          all.deleted.forEach((x) => console.log(`deleted ${repo}:${x}`))
+          all.skipped.forEach((x) => console.error(`skipped ${repo}:${x.tag}: ${x.error}`))
+        }
+        if (all.skipped.length) process.exitCode = 1
+        return
+      }
+      n(1, 1, "tags REPO | tags rm REPO:TAG...")
+      const repo = repoName(a[0])
+      const r = await rapi(c, "GET", `/tags${rq(repo)}`)
+      if (list(r)) return
+      if (!r.tags.length) return console.log("No tags.")
+      const scan = (t: any) => (t.scan?.status === "done" ? `C${t.scan.critical} H${t.scan.high} M${t.scan.medium} L${t.scan.low}` : dash(t.scan?.status))
+      return table([["TAG", "DIGEST", "SIZE", "PLATFORMS", "PUSHED", ...(r.scan ? ["SCAN"] : []), "FLAGS"], ...r.tags.map((t: any) => [t.name, digest19(t.digest), sz(t.bytes), t.platforms?.length ? csv(t.platforms) : "-", when(t.pushedAt), ...(r.scan ? [scan(t)] : []), t.immutable ? "immutable" : "-"])])
+    }
+    case "immutable": {
+      n(1, Infinity, "immutable REPO [PATTERN... | --clear]")
+      const repo = repoName(a[0])
+      if (a.length === 1 && !flags.clear) {
+        const r = await rapi(c, "GET", `/repo${rq(repo)}`)
+        if (list(r)) return
+        return console.log(r.immutablePattern || "No immutable pattern.")
+      }
+      if (flags.clear) return said(flags, await rapi(c, "PATCH", "/repo", { repo, immutable: "" }), `${repo} has no immutable tags now`)
+      const pats = a.slice(1)
+      if (pats.length > 1 && pats.some((p) => p.startsWith("re:"))) throw new Fail("A regular expression can't be combined with other patterns.", 2)
+      return said(flags, await rapi(c, "PATCH", "/repo", { repo, immutable: pats.join(",") }), `immutable tags of ${repo}: ${pats.join(",")}`)
+    }
+    case "tokens": {
+      const op = a[0] ?? "ls"
+      if (op === "create") {
+        n(2, 2, "tokens create NAME [--access pull|push|delete] [--repo REPO]... [--expires 30d|90d|365d|never]")
+        const access = flags.access ?? "pull"
+        if (!["pull", "push", "delete"].includes(access)) throw new Fail("--access is pull, push or delete.", 2)
+        const ex = flags.expires ?? "90d"
+        if (!(ex in EXPIRY)) throw new Fail("--expires is 30d, 90d, 365d or never.", 2)
+        const repos = (flags.repo ?? "").split(",").filter(Boolean)
+        const r = await rapi(c, "POST", "/tokens", { name: a[1], access, ...(repos.length ? { repos } : {}), expiry: EXPIRY[ex] })
+        if (flags.json) return pjson(r)
+        console.log(r.token)
+        return console.error(`created token ${a[1]} (${access}, ${repos.length ? repos.join(", ") : "all repositories"}, ${ex === "never" ? "never expires" : `expires in ${EXPIRY[ex]} days`})`)
+      }
+      if (op === "revoke") {
+        n(2, Infinity, "tokens revoke ID... [--yes]")
+        const all = ((await rapi(c, "GET", "/tokens")) as { tokens: any[] }).tokens
+        const hit = a.slice(1).map((id) => pickId(all, id, "token"))
+        await ask(flags, "Revoke:", hit.map((t) => `${t.name} (${id8(t.id)})`))
+        for (const t of hit) { await rapi(c, "DELETE", `/tokens/${t.id}`); console.log(`revoked ${t.name}`) }
+        return
+      }
+      if (op !== "ls") usage("tokens [ls] | create NAME | revoke ID...")
+      n(0, 1, "tokens [ls]")
+      const r = await rapi(c, "GET", "/tokens")
+      if (list(r)) return
+      if (!r.tokens.length) return console.log("No tokens.")
+      return table([["ID", "NAME", "ACCESS", "REPOS", "EXPIRES", "LAST USED"], ...r.tokens.map((t: any) => [id8(t.id), t.name, t.access, t.allRepos ? "all" : csv(t.repos), t.expired ? "expired" : t.expiresAt ? when(t.expiresAt) : "never", t.lastUsedAt ? when(t.lastUsedAt) : "never"])])
+    }
+    case "access": {
+      n(1, Infinity, "access REPO [add EMAIL ROLE | rm EMAIL | team TEAM ROLE|none]")
+      const repo = repoName(a[0])
+      const op = a[1]
+      if (op === "add") {
+        n(4, 4, "access REPO add EMAIL ROLE")
+        if (!["read", "write", "admin"].includes(a[3])) throw new Fail("ROLE is read, write or admin.", 2)
+        return said(flags, await rapi(c, "POST", "/access", { repo, email: a[2], role: a[3] }), `${a[2]} is now ${a[3]} on ${repo}`)
+      }
+      if (op === "rm") {
+        n(3, 3, "access REPO rm EMAIL [--yes]")
+        await ask(flags, `Remove ${a[2]} from ${repo}?`)
+        return said(flags, await rapi(c, "DELETE", `/access?repo=${enc(repo)}&email=${enc(a[2])}`), `removed ${a[2]} from ${repo}`)
+      }
+      if (op === "team") {
+        n(4, 4, "access REPO team TEAM ROLE|none")
+        if (!["read", "write", "admin", "none"].includes(a[3])) throw new Fail("ROLE is read, write, admin or none.", 2)
+        const none = a[3] === "none"
+        return said(flags, await rapi(c, "POST", "/access/team", { repo, team: a[2], role: none ? null : a[3] }), none ? `${a[2]} no longer has access to ${repo}` : `${a[2]} now has ${a[3]} on ${repo}`)
+      }
+      if (op) usage("access REPO [add EMAIL ROLE | rm EMAIL | team TEAM ROLE|none]")
+      n(1, 1, "access REPO")
+      const r = await rapi(c, "GET", `/access${rq(repo)}`)
+      if (list(r)) return
+      if (!r.collaborators.length) console.log("No collaborators.")
+      else table([["NAME", "EMAIL", "ROLE"], ...r.collaborators.map((x: any) => [x.name, x.email, x.role])])
+      if (r.orgTeams?.length) {
+        console.log()
+        if (!r.teams.length) console.log("No teams.")
+        else table([["TEAM", "ROLE"], ...r.teams.map((x: any) => [x.name, x.role])])
+      }
+      return
+    }
+    case "orgs": {
+      if (a[0] === "members") {
+        const org = a[1]
+        if (!org) usage("orgs members ORG [add EMAIL ROLE | rm EMAIL]")
+        if (a[2] === "add") {
+          n(5, 5, "orgs members ORG add EMAIL ROLE")
+          if (!["owner", "write", "read"].includes(a[4])) throw new Fail("ROLE is owner, write or read.", 2)
+          return said(flags, await rapi(c, "POST", "/orgs", { org, email: a[3], role: a[4] }), `${a[3]} is now ${a[4]} in ${org}`)
+        }
+        if (a[2] === "rm") {
+          n(4, 4, "orgs members ORG rm EMAIL [--yes]")
+          await ask(flags, `Remove ${a[3]} from ${org}?`)
+          return said(flags, await rapi(c, "DELETE", `/orgs?org=${enc(org)}&email=${enc(a[3])}`), `removed ${a[3]} from ${org}`)
+        }
+        if (a[2]) usage("orgs members ORG [add EMAIL ROLE | rm EMAIL]")
+        const r = await rapi(c, "GET", `/orgs?org=${enc(org)}`)
+        if (list(r)) return
+        return r.members.length ? table([["NAME", "EMAIL", "ROLE"], ...r.members.map((x: any) => [x.name, x.email, x.role])]) : console.log("No members.")
+      }
+      if (a[0] && a[0] !== "ls") usage("orgs [ls] | members ORG [add EMAIL ROLE | rm EMAIL]")
+      const r = await rapi(c, "GET", "/orgs")
+      if (list(r)) return
+      return r.orgs.length ? table([["NAME", "ROLE", "MEMBERS", "REPOS"], ...r.orgs.map((o: any) => [o.name, o.role, String(o.members), String(o.repos)])]) : console.log("No orgs.")
+    }
+    case "builds": {
+      const op = a[0]
+      if (["info", "logs", "cancel", "rerun"].includes(op)) {
+        n(2, 2, `builds ${op} ID`)
+        const id = await buildId(c, a[1])
+        if (op === "cancel") return said(flags, await rapi(c, "POST", `/builds/${id}/cancel`), `cancelled ${id8(id)}`)
+        if (op === "rerun") { const r = await rapi(c, "POST", `/builds/${id}/rerun`); return said(flags, r, `started build ${id8(r.id)}`) }
+        if (op === "logs") {
+          if (!flags.follow) {
+            const t = await btext(c, `/registry/builds/${id}/log`)
+            return void (t && process.stdout.write(t.endsWith("\n") ? t : t + "\n"))
+          }
+          if (!c.token) throw new Fail("Not signed in. Run `nimbus login` or set NIMBUS_TOKEN.", 4)
+          buildEnd(await followBuild(c.server, id, { authorization: `Bearer ${c.token}` }, (s) => console.log(s)))
+          return
+        }
+        const b = await rapi(c, "GET", `/builds/${id}`)
+        if (list(b)) return
+        return kv([
+          ["id", b.id], ["repo", b.repo], ["status", b.status], ...(b.reason ? [["reason", b.reason] as [string, string]] : []), ["trigger", dash(b.trigger)], ["ref", dash(b.ref)],
+          ["commit", dash(b.commit)], ["tags", b.tags?.length ? csv(b.tags) : "-"], ["digest", dash(b.digest)], ["rule", dash(b.rule)], ["by", dash(b.who)],
+          ["created", when(b.createdAt)], ["started", when(b.startedAt)], ["finished", when(b.finishedAt)],
+        ])
+      }
+      n(0, 1, "builds [REPO] [--limit N]")
+      const lim = flags.limit ?? "30"
+      if (!/^\d+$/.test(lim) || !Number(lim)) throw new Fail("--limit is a number from 1 to 100.", 2)
+      const limit = Math.min(100, Number(lim))
+      const r = await rapi(c, "GET", `/builds?limit=${limit}${op ? `&repo=${enc(repoName(op))}` : ""}`)
+      if (list(r)) return
+      if (!r.builds.length) return console.log("No builds.")
+      return table([["ID", "REPO", "STATUS", "TRIGGER", "REF", "TAGS", "CREATED", "TOOK"], ...r.builds.map((b: any) => [id8(b.id), b.repo, b.status, dash(b.trigger), dash(b.ref), b.tags?.length ? csv(b.tags) : "-", when(b.createdAt), took(b)])])
+    }
+    case "triggers": {
+      n(1, Infinity, "triggers REPO | triggers run REPO [RULE] [--branch NAME | --tag NAME]")
+      const run = a[0] === "run"
+      if (run) n(2, 3, "triggers run REPO [RULE] [--branch NAME | --tag NAME]")
+      else n(1, 1, "triggers REPO")
+      const repo = repoName(run ? a[1] : a[0])
+      const r = await rapi(c, "GET", `/triggers${rq(repo)}`)
+      if (run) {
+        if (flags.branch && flags.tag) throw new Fail("Use --branch or --tag, not both.", 2)
+        const rule = a[2] ? pickId(r.rules, a[2], "rule").id : undefined
+        const ref = flags.branch ? { type: "branch", name: flags.branch } : flags.tag ? { type: "tag", name: flags.tag } : undefined
+        const x = await rapi(c, "POST", "/triggers/run", { repo, rule, ref })
+        return said(flags, x, `started build ${id8(x.id)}`)
+      }
+      if (list(r)) return
+      const s = r.source
+      kv([["source", s ? (s.url ? `${s.kind} ${s.url}` : s.kind) : "none"], ...(s?.webhookUrl ? [["webhook", s.webhookUrl] as [string, string]] : [])])
+      console.log()
+      if (!r.rules.length) return console.log("No build rules.")
+      return table([["RULE", "TYPE", "PATTERN", "TAGS", "PLATFORMS", "SCHEDULE", "ENABLED"], ...r.rules.map((x: any) => [id8(x.id), x.sourceType, dash(x.pattern), x.tags?.length ? csv(x.tags) : "-", x.platforms?.length ? csv(x.platforms) : "-", dash(x.schedule), x.enabled ? "yes" : "no"])])
+    }
+    case "scan": {
+      n(1, 1, "scan REPO:TAG [--rescan] | scan REPO --all")
+      const { repo, tag } = repoTag(a[0])
+      const off = () => new Fail("Scanning isn't turned on on this server.")
+      if (flags.all) {
+        const r = await rapi(c, "GET", `/tags${rq(repo)}`)
+        if (!r.scan) throw off()
+        if (list(r)) return
+        if (!r.tags.length) return console.log("No tags.")
+        return table([["TAG", "STATUS", "CRITICAL", "HIGH", "MEDIUM", "LOW", "SCANNED"], ...r.tags.map((t: any) => { const s = t.scan; return [t.name, dash(s?.status), dash(s?.critical), dash(s?.high), dash(s?.medium), dash(s?.low), s?.scannedAt ? when(s.scannedAt) : "-"] })])
+      }
+      if (!tag) throw new Fail("scan needs REPO:TAG, or REPO --all.", 2)
+      if (flags.rescan) return said(flags, await rapi(c, "POST", "/scan", { repo, tag }), `scan queued for ${repo}:${tag}`)
+      const r = await rapi(c, "GET", `/scan?repo=${enc(repo)}&tag=${enc(tag)}`)
+      if (r.scan === "off") throw off()
+      if (list(r)) return
+      const done = r.status === "done"
+      kv([
+        ["image", `${repo}:${tag} (${digest19(r.digest)})`], ["status", r.status ?? "not scanned"],
+        ...(done ? [["critical", String(r.critical)], ["high", String(r.high)], ["medium", String(r.medium)], ["low", String(r.low)], ["scanned", when(r.scannedAt)]] as [string, string][] : []),
+        ...(r.error ? [["error", r.error] as [string, string]] : []),
+      ])
+      if (r.vulns?.length) { console.log(); table([["ID", "SEVERITY", "PACKAGE", "INSTALLED", "FIXED", "TITLE"], ...r.vulns.map((v: any) => [dash(v.id), dash(v.severity), dash(v.pkg), dash(v.installed), dash(v.fixed), dash(v.title)])]) }
+      return
+    }
+    case "sbom": {
+      n(1, 1, "sbom REPO:TAG [--format table|csv|spdx-json]")
+      const { repo, tag } = repoTag(a[0])
+      if (!tag) throw new Fail("sbom needs REPO:TAG.", 2)
+      const fmt = flags.format ?? "table"
+      if (!["table", "csv", "spdx-json"].includes(fmt)) throw new Fail("--format is table, csv or spdx-json.", 2)
+      const q = `repo=${enc(repo)}&tag=${enc(tag)}`
+      if (fmt !== "table" && !flags.json) return void process.stdout.write(await btext(c, `/registry/sbom?${q}&format=${fmt}`))
+      const r = await rapi(c, "GET", `/sbom?${q}`)
+      if (list(r)) return
+      if (!r.source) return console.log("No package list for that image.")
+      return table([["NAME", "VERSION", "TYPE", "LICENSES"], ...r.packages.map((p: any) => [p.name, dash(p.version), dash(p.type), p.licenses?.length ? csv(p.licenses) : "-"])])
+    }
+    case "trash": {
+      const op = a[0] ?? "ls"
+      const U: Record<string, [number, number, string]> = { ls: [0, 1, "trash [ls]"], restore: [2, 2, "trash restore ID [--as NAME]"], rm: [2, Infinity, "trash rm ID... [--yes]"], empty: [1, 1, "trash empty [--yes]"] }
+      if (!U[op]) usage("trash [ls] | restore ID [--as NAME] | rm ID... | empty")
+      n(...U[op])
+      const r = (await rapi(c, "GET", "/trash")) as { trash: any[] }
+      const what = (t: any) => `${t.kind} ${t.label}${t.repo ? ` (${t.repo})` : ""}`
+      if (op === "ls") {
+        if (list(r)) return
+        return r.trash.length ? table([["ID", "KIND", "NAME", "REPO", "DELETED", "LEFT"], ...r.trash.map((t) => [id8(t.id), t.kind, t.label, dash(t.repo), when(t.deletedAt), `${t.daysLeft}d`])]) : console.log("The registry trash is empty.")
+      }
+      if (op === "restore") {
+        const t = pickId(r.trash, a[1], "trash item")
+        try {
+          const x = await rapi(c, "POST", "/trash/restore", { id: t.id, ...(flags.as ? { as: flags.as } : {}) })
+          return said(flags, x, `restored ${x.kind} ${x.label}`)
+        } catch (e) {
+          if (e instanceof HttpFail && e.status === 409) { console.error(`nimbus: ${e.message}\nUse --as NAME to restore it under another name.`); throw new Fail("", 1) }
+          throw e
+        }
+      }
+      if (op === "rm") {
+        const hit = a.slice(1).map((id) => pickId(r.trash, id, "trash item"))
+        await ask(flags, "Delete for good:", hit.map(what))
+        for (const t of hit) { await rapi(c, "DELETE", `/trash?id=${enc(t.id)}`); console.log(`deleted ${t.label}`) }
+        return
+      }
+      if (!r.trash.length) return console.log("The registry trash is empty.")
+      await ask(flags, `Delete everything in the registry trash for good (${r.trash.length} items)?`, r.trash.map(what))
+      const x = await rapi(c, "DELETE", "/trash")
+      if (flags.json) pjson(x)
+      else {
+        console.log(`emptied the registry trash (${x.purged} items)`)
+        ;(x.skipped ?? []).forEach((s: any) => console.error(`kept ${s.label}: ${s.error}`))
+      }
+      if (x.skipped?.length) process.exitCode = 1
+      return
+    }
+    case "cleanup": {
+      n(1, Infinity, "cleanup REPO [set ... | --inherit | --preview | --run]")
+      const repo = repoName(a[0])
+      if (flags.preview && flags.run) throw new Fail("Use --preview or --run, not both.", 2)
+      if (a[1] === "set") {
+        let policy: Record<string, unknown> | null = null
+        if (!flags.inherit) {
+          policy = {}
+          for (const [k, n] of POLICY_KEYS) if (flags[n] !== undefined) policy[k] = /Pattern$/.test(k) ? flags[n] : Number(flags[n])
+          if (!Object.keys(policy).length) throw new Fail("Give at least one of --keep-last, --untagged-days, --not-pulled-days, --keep-pattern, --delete-pattern, or --inherit.", 2)
+        }
+        return said(flags, await rapi(c, "PUT", "/cleanup", { repo, policy }), policy ? `updated the cleanup policy of ${repo}` : `${repo} follows its registry name's cleanup policy`)
+      }
+      n(1, 1, "cleanup REPO [set ... | --inherit | --preview | --run]")
+      if (flags.preview || flags.run) {
+        const p = await rapi(c, "GET", `/cleanup/preview${rq(repo)}`)
+        if (flags.preview) {
+          if (list(p)) return
+          return p.tags.length || p.untagged.length ? table([["KIND", "NAME"], ...p.tags.map((t: string) => ["tag", t]), ...p.untagged.map((d: string) => ["untagged image", digest19(d)])]) : console.log("Nothing would be cleaned up.")
+        }
+        if (!p.tags.length && !p.untagged.length) return console.log("Nothing to clean up.")
+        await ask(flags, `Move ${p.tags.length} tags and ${p.untagged.length} untagged images of ${repo} to Trash?`, [...p.tags.map((t: string) => `tag ${t}`), ...p.untagged.map((d: string) => `untagged image ${digest19(d)}`)])
+        const x = await rapi(c, "POST", "/cleanup", { repo })
+        return said(flags, x, `moved ${x.tags} tags and ${x.untagged} untagged images to Trash`)
+      }
+      const r = await rapi(c, "GET", `/cleanup${rq(repo)}`)
+      if (list(r)) return
+      return kv([["policy", r.policy ? `${policyText(r.policy)} (this repository)` : r.nsPolicy ? `${policyText(r.nsPolicy)} (registry name)` : "none"]])
+    }
+    case "webhooks": {
+      const scope = a[0]
+      n(1, Infinity, "webhooks REPO|NAMESPACE [add URL | rm ID | enable ID | disable ID | test ID | log ID]")
+      const q = scope.includes("/") ? `repo=${enc(repoName(scope))}` : `namespace=${enc(scope)}`
+      const op = a[1]
+      const hooks = async () => ((await rapi(c, "GET", `/webhooks?${q}`)) as { hooks: any[] }).hooks
+      if (op === "add") {
+        n(3, 3, "webhooks REPO|NAMESPACE add URL [--events push,delete,scan,build]")
+        const events = (flags.events ?? "push,delete,scan,build").split(",").filter(Boolean)
+        const r = await rapi(c, "POST", "/webhooks", { [scope.includes("/") ? "repo" : "namespace"]: scope, url: a[2], events })
+        if (flags.json) return pjson(r)
+        console.log(r.secret)
+        return console.error(`added webhook ${id8(r.id)}. The signing secret is shown once.`)
+      }
+      if (op) {
+        if (!["rm", "enable", "disable", "test", "log"].includes(op)) usage("webhooks REPO|NAMESPACE [add URL | rm ID | enable ID | disable ID | test ID | log ID]")
+        n(3, 3, `webhooks REPO|NAMESPACE ${op} ID`)
+        const h = pickId(await hooks(), a[2], "webhook")
+        if (op === "rm") {
+          await ask(flags, `Remove webhook ${id8(h.id)} (${h.url})?`)
+          return said(flags, await rapi(c, "DELETE", `/webhooks/${h.id}`), `removed webhook ${id8(h.id)}`)
+        }
+        if (op === "test") {
+          const r = await rapi(c, "POST", `/webhooks/${h.id}/test`)
+          if (flags.json) pjson(r)
+          else if (r.ok) console.log(`test delivered (HTTP ${r.status})`)
+          else console.error(`test failed: ${r.error}`)
+          if (!r.ok) process.exitCode = 1
+          return
+        }
+        if (op === "log") {
+          const r = await rapi(c, "GET", `/webhooks/${h.id}`)
+          if (list(r)) return
+          return r.deliveries.length ? table([["AT", "EVENT", "STATUS", "TRIES", "RESULT"], ...r.deliveries.map((d: any) => [when(d.at), d.event, dash(d.status), String(d.attempts), d.delivered ? "ok" : dash(d.error)])]) : console.log("No deliveries.")
+        }
+        return said(flags, await rapi(c, "PATCH", `/webhooks/${h.id}`, { enabled: op === "enable" }), `${op}d webhook ${id8(h.id)}`)
+      }
+      n(1, 1, "webhooks REPO|NAMESPACE")
+      const r = { hooks: await hooks() }
+      if (list(r)) return
+      return r.hooks.length ? table([["ID", "REPO", "URL", "EVENTS", "ENABLED"], ...r.hooks.map((h) => [id8(h.id), dash(h.repo), h.url, csv(h.events), h.enabled ? "yes" : "no"])]) : console.log("No webhooks.")
+    }
+  }
+}
+
 async function main() {
   // -j N (or -jN) is --jobs N.
-  const argv = process.argv.slice(2).flatMap((a) => (a === "-j" ? ["--jobs"] : a === "-b" ? ["--bytes"] : /^-j\d+$/.test(a) ? ["--jobs", a.slice(2)] : [a]))
-  const { flags, pos, rest } = parse(argv)
+  let dd = false
+  const argv = process.argv.slice(2).flatMap((a) => (a === "--" ? ((dd = true), [a]) : dd ? [a] : a === "-h" ? ["--help"] : a === "-j" ? ["--jobs"] : a === "-b" ? ["--bytes"] : /^-j\d+$/.test(a) ? ["--jobs", a.slice(2)] : [a]))
+  const first = argv.find((a) => !a.startsWith("-"))
+  const { flags, pos, rest } = parse(argv, first === "buckets" || first === "s3" ? new Set([...BOOL, "env"]) : BOOL)
   const cmd = pos[0]
-  if (!cmd || flags.help) return console.log(HELP)
+  if (!cmd || flags.help) return helpCmd(pos)
   switch (cmd) {
     case "login": return login(flags)
     case "logout": return logout()
@@ -2375,15 +3524,17 @@ async function main() {
     case "export": return exportCmd(flags)
     case "agent": return agent(flags)
     case "ssh":
-      if (pos[1] !== "cert") throw new Fail(`Usage: nimbus ssh cert --project P --principal user\n${HELP}`, 2)
+      if (pos[1] !== "cert") throw new Fail(`Usage: nimbus ssh cert --project P --principal user\nRun 'nimbus help' for the list.`, 2)
       return sshCert(flags)
     case "dynamic": return dynamic(flags, pos)
     case "kms": return kms(flags, pos)
     case "share": return share(flags, pos)
     case "webhooks": return webhooks(flags, pos)
     case "push": return push(flags, pos)
+    case "buckets": case "s3": return bucketsCmd(flags, pos)
+    case "help": return helpCmd(pos.slice(1))
     case "registry":
-      if (pos[1] !== "build") throw new Fail(`Usage: nimbus registry build DIR -t NAMESPACE/REPO\n${HELP}`, 2)
+      if (pos[1] !== "build") return registryCmd(flags, pos)
       return registryBuild(process.argv.slice(2).filter((a, i) => i !== process.argv.slice(2).indexOf("registry") && i !== process.argv.slice(2).indexOf("build")))
     case "upload": return uploadCmd(flags, pos)
     case "download": return downloadCmd(flags, pos)
@@ -2401,7 +3552,7 @@ async function main() {
     case "cat": return catCmd(flags, pos)
     case "transfer": return transferCmd(flags, pos)
     case "run": process.exitCode = await run(flags, rest); return
-    default: throw new Fail(`Unknown command "${cmd}"\n${HELP}`, 2)
+    default: return unknownCommand(cmd)
   }
 }
 

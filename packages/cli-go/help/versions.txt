@@ -1,0 +1,5 @@
+usage: nimbus versions <remote>
+       nimbus versions restore|keep [--off]|note|rm [--yes] <remote> <vN> ["text"]
+       nimbus versions prune <remote> [--yes]
+
+List and manage a file's older versions.

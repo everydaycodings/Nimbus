@@ -1,0 +1,3 @@
+usage: nimbus du [remote] [-b] [--json]
+
+Size of each folder.

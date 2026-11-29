@@ -1,0 +1,7 @@
+usage: nimbus registry tokens [ls] [--json]
+       nimbus registry tokens create NAME [--access pull|push|delete] [--repo REPO]...
+                                          [--expires 30d|90d|365d|never]
+       nimbus registry tokens revoke ID... [--yes]
+
+Registry tokens for docker login, CI and Kubernetes. Default: pull, all
+repositories, 90 days. The token is shown once.

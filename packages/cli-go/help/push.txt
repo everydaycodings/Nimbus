@@ -1,0 +1,7 @@
+usage: nimbus push list
+       nimbus push set --env E --host H --user U --path FILE [--port 22] [--key FILE | --key-id ID]
+                       [--command CMD] [--auto]
+       nimbus push run --env E
+       nimbus push remove --env E
+
+Write the environment's .env to a server over SSH.

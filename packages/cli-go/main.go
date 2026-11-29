@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,59 +49,13 @@ type fail struct {
 func (f fail) Error() string                  { return f.msg }
 func failf(code int, f string, a ...any) fail { return fail{fmt.Sprintf(f, a...), code} }
 
-const help = `nimbus <command>
-  login [--server URL]   logout   whoami
-  update                 get the latest nimbus from your server
-  uninstall [--yes]      sign out and remove nimbus from this computer
-  init [--project P --env E --path /]
-  secrets [--plain]      list secrets (masked unless --plain)
-  run [--env E] [--path /] -- <cmd...>
-  export [--format dotenv|json|yaml]
-  agent --out FILE [--on-change CMD] [--interval SECONDS] [--format F] [--once]
-  ssh cert --project P --principal deploy[,root] [--ttl HOURS] [--key PUBKEY_FILE] [--out FILE]
-                         ask the project's SSH CA for a 1-8 hour certificate (no --key: new key pair)
-  dynamic get NAME [--project P] [--ttl 1h] [--format env|json|url] [--prefix DB_]
-                         issue a short-lived database user on connection NAME (env lines by default)
-  dynamic list | dynamic revoke LEASE_ID [--project P]
-  kms encrypt|decrypt|sign|verify --key K [--project P] [--in FILE | --text S | stdin] [--context S]
-                         [--signature SIG (verify)] [--out FILE]; kms keys lists the project's keys
-  share ["TEXT" | stdin] [--expires 1d] [--views 1] [--password[=PW]] [--label L]
-                         one-time link (1h-30d, 1-100 views); bare --password makes one up
-  share list | share revoke ID
-  webhooks [list] | webhooks add URL | webhooks remove ID | webhooks test ID   (--env E)
-  push list | push run --env E | push remove --env E
-  push set --env E --host H --user U --path FILE [--port 22] [--key FILE | --key-id ID]
-                         [--command CMD] [--auto]   write the env's .env to a server over SSH
-Files (sign in with nimbus login; every command works in the Node, Go and bash clients):
-  upload <paths...> [--to DIR] [--photos] [--album-per-folder] [--takeout] [-j N]
-                         resumable, parallel (default 4), skips files the server already has (SHA-256), keeps folders;
-                         --photos puts them in Camera/YYYY/MM, --takeout reads Google Takeout .json sidecars
-  download <remote> [local]    resumable; a folder comes down whole
-  ls [remote]   mkdir <remote>   rm <remote> (to the trash)   mv <src> <dst>
-  upload - --name NAME [--to DIR] [--on-conflict rename|version]   save stdin as a file
-  cat <remote> [--version REF]   the file's bytes to stdout
-  find [QUERY] [--type T] [--modified today|week|month|year] [--in name,text,speech,picture,comments]
-       [--tag NAME] [--snippet] [--json]
-  trash [list] [-b] [--json]   trash restore <id|path>... | --all | --since 7d   trash rm <id|path>... [--yes]   trash empty [--yes]
-  versions <remote> [--json]   versions restore|keep|note|rm|prune <remote> [REF] ...   (REF is 3, v3 or an id)
-  download <remote> [local] --version REF   an older version of a file
-  du [remote] [-b] [--json]   quota [-b] [--json]   sizes are human (1.5 MB); -b/--bytes prints bytes
-  link <remote> [--name L] [--password[=PW]] [--expires 7d] [--no-download] [--request]   public link
-  link list <remote>   link revoke <id|url>   link log <id> [--limit N]
-  transfer <paths...> [--remote] [--to EMAIL[,EMAIL]] [--link] [--days N] [--password[=PW]] [--downloads N]
-           [--title T] [--message M]   send files; transfer list | transfer revoke ID | transfer log ID
-  sync <local dir> <remote dir> [--two-way] [--dry-run] [--force] [--exclude P] [--device NAME] [--watch]
-                         one-way mirror (remote extras go to the trash, never deleted for good) or --two-way
-                         (changes both ways, conflicts kept side by side, deletes go to the trash / sync trash);
-                         the whole of My files, "/", only with --force; skips .nimbusignore and built-ins
-  sync add <local dir> <remote dir> [--two-way] [--name N] [--exclude P] [--device D]   save a pair
-  sync [NAME] [--watch]   run a saved pair (or all of them); sync list | remove NAME | status
-  sync service install|uninstall|status   keep "nimbus sync --watch" running (systemd, launchd, Task Scheduler)
-  registry build <dir> -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile] [--platform P] [--build-arg K=V]
-                         build an image on the server; needs a registry push token (--token or NIMBUS_REGISTRY_TOKEN)
-Common: --project P --env E --path /   Env: NIMBUS_TOKEN NIMBUS_SERVER`
-
 var boolFlags = map[string]bool{"plain": true, "once": true, "help": true, "yes": true}
+
+// extraBool: flags that take no value for this command only (buckets keys --env, unlike run --env E).
+var extraBool map[string]bool
+
+// listFlags repeat; their values are joined with commas.
+var listFlags = map[string]bool{"exclude": true, "bucket": true, "ip": true, "repo": true}
 
 func parse(argv []string) (flags map[string]string, pos, rest []string) {
 	flags = map[string]string{}
@@ -117,13 +72,13 @@ func parse(argv []string) (flags map[string]string, pos, rest []string) {
 		name, val, hasEq := strings.Cut(a[2:], "=")
 		switch {
 		case hasEq:
-		case boolFlags[name]:
+		case boolFlags[name] || extraBool[name]:
 			val = "true"
 		case i+1 < len(argv):
 			i++
 			val = argv[i]
 		}
-		if name == "exclude" && flags[name] != "" { // --exclude repeats
+		if listFlags[name] && flags[name] != "" { // --exclude, --bucket, --ip and --repo repeat
 			val = flags[name] + "," + val
 		}
 		flags[name] = val
@@ -344,7 +299,7 @@ func login(flags map[string]string) error {
 		return err
 	}
 	host, _ := os.Hostname()
-	_, b, _, err := call(c, "POST", "/auth/device/start", map[string]any{"deviceName": fmt.Sprintf("%s (%s)", host, runtime.GOOS), "scope": []string{"files", "secrets"}}, false, nil)
+	_, b, _, err := call(c, "POST", "/auth/device/start", map[string]any{"deviceName": fmt.Sprintf("%s (%s)", host, runtime.GOOS), "scope": []string{"files", "secrets", "buckets", "registry"}}, false, nil)
 	if err != nil {
 		return err
 	}
@@ -427,13 +382,81 @@ func whoami(flags map[string]string) error {
 	if err != nil {
 		return err
 	}
-	var w struct{ Type, Name, Email string }
+	if flags["json"] != "" {
+		printRaw(b)
+		return nil
+	}
+	var w struct {
+		Type, Name, Email, Version string
+		Device, SignedInAt         *string
+		ExpiresAt                  *string
+		Access                     map[string]struct {
+			Ok     bool
+			Reason string
+		}
+		Usage struct {
+			Used     float64
+			Quota    *float64
+			Buckets  int
+			Registry struct {
+				Namespace *string
+				Repos     int
+				Used      float64
+				Quota     *float64
+			}
+		}
+	}
 	_ = json.Unmarshal(b, &w)
 	who := first(w.Email, w.Name)
 	if w.Type == "machine" {
 		who = "token"
 	}
-	fmt.Printf("%s (%s) on %s\n", who, w.Type, c.server)
+	if w.Type == "machine" || w.Access == nil {
+		fmt.Printf("%s (%s) on %s\n", who, w.Type, c.server)
+		return nil
+	}
+	if w.Email != "" && w.Name != "" {
+		who += " (" + w.Name + ")"
+	}
+	fmt.Println(who)
+	server := c.server
+	if w.Version != "" {
+		server += " (Nimbus " + w.Version + ")"
+	}
+	var dev []string
+	if d := deref(w.Device); d != "" {
+		dev = append(dev, d)
+	}
+	if w.SignedInAt != nil {
+		dev = append(dev, "signed in "+fmtTime(*w.SignedInAt))
+	}
+	expires := "never"
+	if w.ExpiresAt != nil {
+		expires = fmtTime(*w.ExpiresAt)
+	}
+	printBlock(9, "", [][2]string{{"server", server}, {"cli", version}, {"device", first(strings.Join(dev, ", "), "-")}, {"expires", expires}})
+	fmt.Println("\naccess")
+	for _, s := range []string{"files", "secrets", "buckets", "registry"} {
+		if a := w.Access[s]; a.Ok {
+			fmt.Printf("  \u2713 %s\n", s)
+		} else {
+			fmt.Printf("  \u2717 %-8s   %s\n", s, a.Reason)
+		}
+	}
+	u := w.Usage
+	storage := sizeStr(flags, int64(u.Used)) + " (no limit)"
+	if u.Quota != nil && *u.Quota > 0 {
+		storage = fmt.Sprintf("%s of %s (%d%%)", sizeStr(flags, int64(u.Used)), sizeStr(flags, int64(*u.Quota)), int(math.Round(u.Used / *u.Quota * 100)))
+	}
+	reg := "no name yet"
+	if r := u.Registry; r.Namespace != nil {
+		reg = fmt.Sprintf("%s, %d repositories, %s", *r.Namespace, r.Repos, sizeStr(flags, int64(r.Used)))
+		if r.Quota != nil {
+			reg += " of " + sizeStr(flags, int64(*r.Quota))
+		}
+	}
+	fmt.Println("\nusage")
+	printBlock(10, "  ", [][2]string{{"storage", storage}, {"buckets", strconv.Itoa(u.Buckets)}, {"registry", reg}})
 	return nil
 }
 
@@ -851,7 +874,7 @@ func dynamicCmd(flags map[string]string, pos []string) error {
 
 func main() {
 	var argv []string
-	if len(os.Args) > 2 && os.Args[1] == "registry" && os.Args[2] == "build" {
+	if len(os.Args) > 2 && os.Args[1] == "registry" && os.Args[2] == "build" && !wantsHelp(os.Args[3:]) {
 		if err := registryBuild(os.Args[3:]); err != nil {
 			exit(err)
 		}
@@ -866,6 +889,8 @@ func main() {
 			argv = append(argv, a)
 		} else if a == "-b" {
 			argv = append(argv, "--bytes")
+		} else if a == "-h" {
+			argv = append(argv, "--help")
 		} else if a == "-j" {
 			argv = append(argv, "--jobs")
 		} else if _, err := strconv.Atoi(strings.TrimPrefix(a, "-j")); strings.HasPrefix(a, "-j") && err == nil {
@@ -874,13 +899,29 @@ func main() {
 			argv = append(argv, a)
 		}
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "buckets" || os.Args[1] == "s3") {
+		extraBool = map[string]bool{"env": true}
+	}
 	flags, pos, rest := parse(argv)
-	if len(pos) == 0 || flags["help"] != "" {
-		fmt.Println(help)
+	var err error
+	switch {
+	case len(pos) == 0:
+		fmt.Print(helpIndex())
+		return
+	case flags["help"] != "":
+		err = helpCmd(pos)
+		if err != nil {
+			exit(err)
+		}
 		return
 	}
-	var err error
 	switch pos[0] {
+	case "help":
+		err = helpCmd(pos[1:])
+	case "buckets", "s3":
+		err = bucketsCmd(flags, pos)
+	case "registry":
+		err = registryCmd(flags, pos)
 	case "version":
 		fmt.Println(version)
 	case "login":
@@ -947,8 +988,6 @@ func main() {
 		err = linkCmd(flags, pos)
 	case "transfer":
 		err = transferCmd(flags, pos)
-	case "registry":
-		err = failf(2, "Usage: nimbus registry build DIR -t NAMESPACE/REPO[:TAG]\n%s", help)
 	case "run":
 		var code int
 		code, err = runCmd(flags, rest)
@@ -956,7 +995,7 @@ func main() {
 			os.Exit(code)
 		}
 	default:
-		err = failf(2, "Unknown command %q\n%s", pos[0], help)
+		err = unknownCommand(pos[0])
 	}
 	if err != nil {
 		exit(err)
@@ -972,6 +1011,10 @@ func exit(err error) {
 			os.Exit(code)
 		}
 	}
-	fmt.Fprintf(os.Stderr, "nimbus: %v\n", err)
+	if strings.HasPrefix(err.Error(), "nimbus ") {
+		fmt.Fprintln(os.Stderr, err)
+	} else {
+		fmt.Fprintf(os.Stderr, "nimbus: %v\n", err)
+	}
 	os.Exit(code)
 }

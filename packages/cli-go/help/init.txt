@@ -1,0 +1,3 @@
+usage: nimbus init --project P [--env E] [--path /]
+
+Write .nimbus.json so commands in this folder use that project and environment.

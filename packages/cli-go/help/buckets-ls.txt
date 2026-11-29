@@ -1,0 +1,4 @@
+usage: nimbus buckets ls [s3://BUCKET[/PREFIX]] [--recursive] [-b] [--json]
+
+With no argument, list your buckets. With a bucket, list one level of it
+(--recursive: everything below).

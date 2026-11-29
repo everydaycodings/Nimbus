@@ -1,0 +1,8 @@
+usage: nimbus registry webhooks REPO|NAMESPACE [--json]
+       nimbus registry webhooks SCOPE add URL [--events push,delete,scan,build]
+       nimbus registry webhooks SCOPE rm ID [--yes]
+       nimbus registry webhooks SCOPE enable|disable ID
+       nimbus registry webhooks SCOPE test ID
+       nimbus registry webhooks SCOPE log ID
+
+The secret of a new webhook is printed once.

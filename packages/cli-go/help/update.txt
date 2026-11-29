@@ -1,0 +1,3 @@
+usage: nimbus update [--server URL]
+
+Download the latest nimbus from your server and replace this one.

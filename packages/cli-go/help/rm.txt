@@ -1,0 +1,3 @@
+usage: nimbus rm <remote>
+
+Move a file or folder to the trash.

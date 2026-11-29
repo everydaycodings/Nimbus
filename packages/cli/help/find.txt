@@ -1,0 +1,4 @@
+usage: nimbus find [text] [--type T] [--modified today|week|month|year] [--in name,text,...]
+                   [--tag NAME] [--snippet] [--json]
+
+Search names, text and tags.

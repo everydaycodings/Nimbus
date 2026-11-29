@@ -1,0 +1,50 @@
+usage: nimbus <command> [<args>] [--server URL] [--json]
+
+Files
+  ls         list a folder
+  upload     upload files and folders (resumable, parallel)
+  download   download a file or a whole folder
+  cat        print a file
+  mkdir      make a folder
+  mv         move or rename
+  rm         move to the trash
+  find       search names, text and tags
+  trash      list, restore or empty the trash
+  versions   list, restore, keep or prune file versions
+  link       public links and file requests
+  transfer   send files to people
+  du         folder sizes
+  quota      storage used
+
+Sync
+  sync       one-way or two-way sync, saved pairs, watch, service
+
+Buckets (S3)
+  buckets    S3 buckets: create, keys, settings, metrics, copy and sync (alias: s3)
+
+Registry
+  registry   container images: login, repos, tags, tokens, builds, scans
+
+Secrets
+  init       pick a project and environment for this folder
+  secrets    list secrets
+  run        run a command with secrets in its environment
+  export     print secrets as dotenv, json or yaml
+  agent      keep a secrets file up to date
+  ssh        SSH certificates from the project's CA
+  dynamic    short-lived database users
+  kms        encrypt, decrypt, sign and verify with project keys
+  share      one-time secret links
+  webhooks   secret change webhooks
+  push       write an env's .env to a server over SSH
+
+Account
+  login      sign in this computer
+  logout     sign out this computer
+  whoami     who you are, what this sign-in can do, your usage
+  update     get the latest nimbus from your server
+  uninstall  sign out and remove nimbus
+  help       show help for a command
+
+Run 'nimbus help <command>' or 'nimbus <command> -h' for details.
+Env: NIMBUS_TOKEN NIMBUS_SERVER

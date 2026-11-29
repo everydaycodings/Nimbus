@@ -1,0 +1,3 @@
+usage: nimbus ls [remote] [-b] [--json]
+
+List a folder (default: My files).

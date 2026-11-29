@@ -1,0 +1,3 @@
+usage: nimbus mkdir <remote>
+
+Make a folder, and its parents.

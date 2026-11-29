@@ -1,0 +1,5 @@
+usage: nimbus registry scan REPO:TAG [--json]
+       nimbus registry scan REPO:TAG --rescan
+       nimbus registry scan REPO --all [--json]
+
+Vulnerability findings for an image (needs scanning on for this server).

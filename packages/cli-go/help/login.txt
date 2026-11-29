@@ -1,0 +1,9 @@
+usage: nimbus login [--server URL]
+
+Sign in this computer. Opens a code to approve in your browser; the sign-in
+asks for Files, Secrets, Buckets and Registry and keeps what the server grants.
+
+  --server URL   the Nimbus server (saved for later commands)
+
+Example:
+  nimbus login --server https://nimbus.example.com

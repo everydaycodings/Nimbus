@@ -1,0 +1,6 @@
+usage: nimbus registry trash [ls] [--json]
+       nimbus registry trash restore ID [--as NAME]
+       nimbus registry trash rm ID... [--yes]
+       nimbus registry trash empty [--yes]
+
+Deleted repositories and tags stay here for 7 days.
