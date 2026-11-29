@@ -1,6 +1,6 @@
 # Get started with the Nimbus command line
 
-One command, `nimbus`, works with everything on your Nimbus server from a terminal, a script or a CI job: your files and photos, two-way folder sync, share links and transfers, Secrets, and the container registry. Install it once, sign in once, and every command in the [reference](reference.md) works.
+One command, `nimbus`, works with everything on your Nimbus server from a terminal, a script or a CI job: your files and photos, two-way folder sync, share links and transfers, Secrets, S3 buckets and the container registry. Install it once, sign in once, and every command in the [reference](reference.md) works.
 
 In the examples, `https://nimbus.example.com` is your Nimbus address.
 
@@ -16,6 +16,10 @@ In the examples, `https://nimbus.example.com` is your Nimbus address.
 | See what fills your space | `nimbus du`, `nimbus quota` |
 | Pipe data in and out | `pg_dump … \| nimbus upload - --name db.sql`, `nimbus cat` |
 | Run a program with its secrets as environment variables | `nimbus run -- cmd` |
+| Make an S3 bucket and a key for restic, rclone or aws | `nimbus s3 create`, `nimbus s3 keys create --env` |
+| Copy or sync a folder to a bucket | `nimbus s3 cp`, `nimbus s3 sync` |
+| Push and pull images with docker | `nimbus login` signs docker in, then `docker push` |
+| Manage repositories, tags, tokens and scans | `nimbus registry tags`, `nimbus registry tokens`, `nimbus registry scan` |
 | Build a container image on the server | `nimbus registry build` |
 
 ## Install
@@ -46,7 +50,7 @@ On a machine that already has Node 20 or newer:
 
 ```bash
 npm install -g https://nimbus.example.com/cli/download/nimbus-cli.tgz
-nimbus --help
+nimbus help
 ```
 
 Or as one file, nothing installed:
@@ -102,13 +106,44 @@ Open the link in a browser where you are signed in to Nimbus, check the code mat
 
 ```output
 Signed in as you@example.com.
-Access: files, secrets.
+Access: files, secrets, buckets, registry.
+logged in to registry.example.com with docker
+token CLI on laptop: push+pull, expires 2027-02-27
 ```
 
-- **Files** is always there while the command line is on. It covers everything on this page except Secrets, and never your Vault.
-- **Secrets** is there only when Secrets is turned on for the server. If an admin turns it on later, run `nimbus login` again.
+- **Files** is always there while the command line is on. It covers your files, sync, links and transfers, and never your Vault.
+- **Secrets** is there only when Secrets is turned on for the server.
+- **Buckets** and **Registry** are there only when the S3 API and the container registry are turned on for the server.
+- If an admin turns one of them on later, or you signed in before they existed, run `nimbus login` again.
 
-`nimbus whoami` shows who you are and `nimbus logout` signs the terminal out. Every device signed in as you is on the **Devices** tab of the Command line page and in **Account → Command line**, each with a Sign out button.
+With Registry access and docker installed, `nimbus login` also signs docker in to your Nimbus registry (and podman, when it's installed), so `docker push` and `docker pull` work straight away. It makes a token for this computer that can push and pull and lasts 90 days, and it shows on the Registry page under Access. Add `--no-docker` to skip this step. If it can't sign docker in, for example because you haven't picked a registry name yet, you're still signed in, and it tells you to run `nimbus registry login` later.
+
+`nimbus whoami` shows who you are, what this sign-in can do (with the reason when something is missing) and how much you use:
+
+```bash
+nimbus whoami
+```
+
+```output
+you@example.com (Your Name)
+server   https://nimbus.example.com (Nimbus 0.2.30)
+cli      0.1.0
+device   laptop (linux), signed in 2026-11-29 14:02
+expires  never
+
+access
+  ✓ files
+  ✓ secrets
+  ✓ buckets
+  ✓ registry
+
+usage
+  storage   12 GB of 50 GB (24%)
+  buckets   3
+  registry  you, 4 repositories, 300 MB
+```
+
+`nimbus logout` signs the terminal out, and signs docker out of your registry too. Every device signed in as you is on the **Devices** tab of the Command line page and in **Account → Command line**, each with a Sign out button.
 
 On servers and in CI, skip `login` and set `NIMBUS_TOKEN` instead: a token from `nimbus login` on another machine for files, or a [machine token](../secrets.md#machine-tokens) for Secrets.
 
@@ -120,6 +155,7 @@ nimbus upload ~/Documents/taxes --to Backup
 nimbus find invoice --type pdf             # by name or by the words inside
 nimbus link Backup/taxes/2025.pdf --expires 7d
 nimbus quota
+nimbus s3 create backups && nimbus s3 cp ~/Documents/taxes s3://backups/taxes --recursive
 ```
 
 ```output
@@ -133,7 +169,13 @@ f	482113	Backup/taxes/2025.pdf
 https://nimbus.example.com/s/Qm3kX8cN2pV7
 used 12 GB of 50 GB (24%)
 …
+created bucket backups
+uploaded s3://backups/taxes/2025.pdf (482113)
+uploaded s3://backups/taxes/receipts.zip (9120442)
+2 uploaded, 0 skipped, 0 failed
 ```
+
+Stuck on a command? `nimbus help` lists them all, and `nimbus help s3 cp` (or `nimbus s3 cp -h`) shows one with its flags and examples. A typo gets a suggestion: `nimbus lss` says `Did you mean 'ls'?`.
 
 Next: whole tasks in [Guides](guides.md), and every command and flag in the [Reference](reference.md).
 

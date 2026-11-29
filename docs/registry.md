@@ -48,17 +48,18 @@ Setup then asks about two more optional parts: image scanning and image builds. 
 ## Get started
 
 1. Open **Container registry** and claim a registry name. It is 2 to 39 characters: lowercase letters, numbers and single hyphens. `mirror`, `v2`, `token`, `library` and `admin` are reserved.
-2. Open **Access** and make a token.
-3. Sign in and push:
+2. Sign docker in. With the [command line](cli/get-started.md), `nimbus login` does it for you: it makes a token for that computer and runs `docker login` (and `podman login`). Without it, open **Access**, make a token, and run `docker login registry.example.com -u acme`, pasting the token as the password.
+3. Push:
 
 ```sh
-docker login registry.example.com -u acme     # paste the token as the password
 docker tag app:1.0 registry.example.com/acme/app:1.0
 docker push registry.example.com/acme/app:1.0
 docker pull registry.example.com/acme/app:1.0
 ```
 
 Pushing to a repository that doesn't exist yet makes it.
+
+Everything on these pages also works from the command line: `nimbus registry ls`, `tags`, `tokens`, `access`, `builds`, `scan`, `trash`, `cleanup` and `webhooks`. See the [Registry reference](cli/reference.md#registry).
 
 ## Tokens
 
@@ -172,11 +173,11 @@ A git token or SSH key is saved once, encrypted, under **Access**, and reused by
 
 ### Build from a folder
 
-The `nimbus` CLI (see [secrets.md](secrets.md#cli) for install) uploads a folder and builds it on the server, following the log:
+The `nimbus` command line ([install](cli/get-started.md#install)) uploads a folder and builds it on the server, following the log. After `nimbus login` it needs nothing else. In CI, use a Push token instead:
 
 ```sh
 export NIMBUS_SERVER=https://nimbus.example.com
-export NIMBUS_REGISTRY_TOKEN=NMCR...                 # a Push token
+export NIMBUS_REGISTRY_TOKEN=NMCR...                 # CI only: a Push token
 nimbus registry build . -t acme/app:1.0
 nimbus registry build . -t acme/app:1.0 -t acme/app:latest -f docker/Dockerfile \
   --platform linux/arm64 --build-arg VERSION=1.0

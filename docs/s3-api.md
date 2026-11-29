@@ -32,6 +32,8 @@ An admin can also turn the S3 API off for one member on their page under **Admin
 
 ## Buckets
 
+Buckets can be made and managed on the **S3 buckets** page or with `nimbus s3` (`create`, `ls`, `info`, `quota`, `cors`, `lifecycle`, `public`, `metrics`, `activity`). `nimbus s3 cp` and `nimbus s3 sync` copy files in and out without any S3 tool.
+
 Open **S3 buckets** in the sidebar. You can make a bucket in two ways:
 
 - **New bucket** makes a new folder under **S3 buckets** at the root of your files, or uses a folder you pick.
@@ -51,7 +53,12 @@ Only the folder's owner can delete a bucket, and only when it is empty.
 
 ## Access keys
 
-On the **S3 buckets** page, press **New access key**.
+On the **S3 buckets** page, press **New access key**. Or use the [command line](cli/reference.md#buckets-s3), which prints the key ready for a `.env` file or `~/.aws/credentials`:
+
+```sh
+nimbus s3 keys create --name Backups --bucket my-bucket --perms list,read,write --env
+nimbus s3 keys rotate Backups --grace 24h      # new secret, same key id; the old one works for 24 hours
+```
 
 | Field | Choices |
 |---|---|
