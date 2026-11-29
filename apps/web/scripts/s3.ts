@@ -26,7 +26,12 @@ http
     const up = http.request(
       { hostname: app.hostname, port: app.port || 80, method: "POST", path: "/api/s3", headers },
       (r) => {
-        res.writeHead(r.statusCode ?? 502, r.headers)
+        const { "x-s3-length": len, ...out } = r.headers
+        if (len !== undefined && req.method === "HEAD") {
+          out["content-length"] = String(len)
+          delete out["transfer-encoding"]
+        }
+        res.writeHead(r.statusCode ?? 502, out)
         // The app answered a POST, so a HEAD's Content-Length has no body
         // behind it: send the headers and stop.
         if (req.method === "HEAD") {

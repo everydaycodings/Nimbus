@@ -26,10 +26,12 @@ export type C = {
 export const header = (c: C, name: string) => c.req.headers.get(name)
 
 export function respond(c: C, status: number, body?: BodyInit | null, headers: HeadersInit = {}) {
-  return new Response(body ?? null, {
-    status,
-    headers: { "x-amz-request-id": c.rid, "x-amz-id-2": c.rid, Server: "Nimbus", ...headers },
-  })
+  const h = new Headers({ "x-amz-request-id": c.rid, "x-amz-id-2": c.rid, Server: "Nimbus", ...headers })
+  // Next drops Content-Length from a response without a body (a HEAD), and clients such as aws cli
+  // need it there; scripts/s3.ts turns this back into Content-Length.
+  const len = h.get("content-length")
+  if (len !== null) h.set("x-s3-length", len)
+  return new Response(body ?? null, { status, headers: h })
 }
 
 export const xml = (c: C, root: string, inner: string, status = 200, headers: HeadersInit = {}) =>
