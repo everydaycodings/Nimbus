@@ -232,8 +232,41 @@ Make a read-only machine token for the project and environment ([Secrets guide](
 Build on your Nimbus server instead of the CI runner, and push to its registry.
 
 ```bash
-export NIMBUS_REGISTRY_TOKEN=NMCR…          # a push token from the Registry page, under Tokens
+export NIMBUS_REGISTRY_TOKEN=NMCR…          # a push token: nimbus registry tokens create ci --access push
 nimbus registry build . -t team/api:1.4 -t team/api:latest --platform linux/amd64,linux/arm64
 ```
 
 The folder is packed (honouring `.dockerignore`), built on your Nimbus server and pushed to its registry, and the build log follows in your terminal. It exits 0 when the build succeeded and 1 when it failed, so a CI step fails with it.
+
+## Back up a server to a bucket
+
+Use restic, or anything that speaks S3, with a key that can reach only one bucket.
+
+```bash
+nimbus s3 create server-backups
+nimbus s3 keys create --name restic --bucket server-backups --perms list,read,write,delete --env > ~/.restic.env
+set -a; . ~/.restic.env; set +a
+restic -r s3:$AWS_ENDPOINT_URL/server-backups init
+restic -r s3:$AWS_ENDPOINT_URL/server-backups backup /etc /srv
+```
+
+Without another tool, `nimbus s3 sync /srv/www s3://server-backups/www --delete` copies only what changed. Anything it removes goes to the trash.
+
+## Push images with docker
+
+```bash
+nimbus registry login                       # signs docker (and podman) in; the token lasts 90 days
+docker tag api:dev registry.example.com/me/api:1.4
+docker push registry.example.com/me/api:1.4
+nimbus registry tags me/api
+```
+
+On a machine that only pulls, use `nimbus registry login --read-only`. For Kubernetes, make a long-lived pull token with `nimbus registry tokens create k8s --access pull --expires 365d`.
+
+## Rotate a bucket key without downtime
+
+```bash
+nimbus s3 keys rotate restic --grace 24h --env > ~/.restic.env.new
+```
+
+The key id stays the same and the old secret keeps working for 24 hours. Put the new secret in place before then. `nimbus s3 keys info restic` shows when the key was last used and from where.

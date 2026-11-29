@@ -312,15 +312,117 @@ nimbus push run --env production
 
 Every Secrets command takes `--project`, `--env` and `--path` (default `/`), or reads them from `.nimbus.json`. `run` forwards signals and exits with its command's code. `export` and `agent` quote every value. `agent` checks every 30 seconds (`--interval`) and rewrites the file atomically with mode 600.
 
+## Buckets (S3)
+
+`nimbus buckets` and `nimbus s3` are the same command. These commands need Buckets access from `nimbus login`, and the S3 API turned on for your server. The object commands also use Files access. Buckets shared with you work with your role on them.
+
+### Buckets and settings
+
+```bash
+nimbus s3 ls                                   # your buckets and ones shared with you
+nimbus s3 create backups [--quiet]             # a new bucket (--quiet: no request log)
+nimbus s3 mark /Projects/site --name www       # use a folder you already have
+nimbus s3 info backups
+nimbus s3 rename backups backups-2026
+nimbus s3 rm backups                           # stops being a bucket; its files stay in My files
+nimbus s3 quota backups 50GB                   # or off
+nimbus s3 cors www cors.json                   # --show, --clear, or - for stdin
+nimbus s3 lifecycle backups rules.json
+nimbus s3 public www on [--new-url]            # needs an admin to allow public buckets
+nimbus s3 metrics backups --range 7d           # 24h, 7d, 30d or 1y
+nimbus s3 activity backups --errors --follow
+```
+
+### Access keys
+
+```bash
+nimbus s3 keys ls
+nimbus s3 keys create --bucket backups --perms list,read,write --expires 90d --env
+nimbus s3 keys create --all --read-only --aws-profile nimbus     # a ~/.aws/credentials block
+nimbus s3 keys rotate restic --grace 24h       # same key id, new secret; the old one works for 24h
+nimbus s3 keys disable|enable|revoke|info restic
+```
+
+A key is named by its id (or its first 4+ characters), its `NMS3…` access key id or its name. The secret is printed once. `--save-to-secret PROJECT/ENV` also stores it in Secrets. Other options are `--prefix P` to limit the key to one folder and `--ip CIDR` (repeatable) to limit where it can be used from.
+
+### Objects
+
+```bash
+nimbus s3 ls s3://backups/2026/ [--recursive]
+nimbus s3 cp dump.sql.gz s3://backups/2026/
+nimbus s3 cp s3://backups/2026/dump.sql.gz .
+nimbus s3 cp ./site s3://www --recursive
+nimbus s3 sync ./photos s3://photos [--delete] [--dry-run] [--exclude '*.tmp']
+nimbus s3 rm s3://backups/old.tar [--recursive]
+nimbus s3 presign s3://backups/2026/dump.sql.gz --expires 12h
+```
+
+`s3://` can be left off (`backups/2026/dump.sql.gz`). Copying onto a key that exists makes a new version, and `rm` moves objects to the trash, so both can be undone. `sync` is one-way, like `aws s3 sync`. Use `nimbus sync` to sync both ways.
+
 ## Registry
 
-### registry build
+These need Registry access from `nimbus login`. REPO is `NAMESPACE/NAME`. Org repositories work with your role in the org.
+
+### registry login
+
+```bash
+nimbus registry login [--read-only] [--expires 30d|90d|365d|never] [--no-docker]
+nimbus registry logout
+```
+
+`registry login` makes a registry token for this computer and signs docker in to your Nimbus registry, and podman too when it's installed. By default the token can push and pull and lasts 90 days. Running it again replaces the old token. The token shows on the Registry page under Access.
+
+### Repositories and tags
+
+```bash
+nimbus registry ls
+nimbus registry create me/api [--public] [--description "Orders API"]
+nimbus registry info me/api
+nimbus registry rename me/api me/orders        # the old name keeps working for 30 days
+nimbus registry archive|unarchive me/api
+nimbus registry visibility me/api public
+nimbus registry readme me/api README.md        # no file: print it
+nimbus registry tags me/api
+nimbus registry tags rm me/api:old me/api:test
+nimbus registry immutable me/api 'v*'          # tags matching it can't be overwritten or deleted
+nimbus registry rm me/api                      # to the trash for 7 days
+```
+
+### Tokens and access
+
+```bash
+nimbus registry tokens
+nimbus registry tokens create k8s-pull --access pull --repo me/api --expires 365d
+nimbus registry tokens revoke k8s-pull
+nimbus registry access me/api add sam@example.com write     # read, write or admin
+nimbus registry access me/api rm sam@example.com
+nimbus registry orgs members acme add sam@example.com read
+```
+
+### registry build and builds
 
 ```bash
 nimbus registry build DIR -t NAMESPACE/REPO[:TAG] [-t ...] [-f Dockerfile] [--platform linux/amd64[,linux/arm64]] [--build-arg K=V]
+nimbus registry builds [me/api]
+nimbus registry builds logs 1a2b3c4d --follow
+nimbus registry builds cancel|rerun 1a2b3c4d
+nimbus registry triggers me/api
+nimbus registry triggers run me/api --branch main
 ```
 
-Builds an image on your Nimbus server from a local folder, pushes it to the Nimbus registry and follows the build log. It needs a push token in `NIMBUS_REGISTRY_TOKEN` (or `--token`). `.dockerignore` is honoured. It exits 0 when the build succeeded and 1 when it failed, was cancelled or was stopped.
+`registry build` builds an image on your Nimbus server from a local folder, pushes it to the Nimbus registry and follows the build log. It uses your `nimbus login`. In CI it can use a push token in `NIMBUS_REGISTRY_TOKEN` (or `--token`) instead. `.dockerignore` is honoured. It exits 0 when the build succeeded and 1 when it failed, was cancelled or was stopped.
+
+### Scans, trash, cleanup and webhooks
+
+```bash
+nimbus registry scan me/api:1.4 [--rescan]
+nimbus registry scan me/api --all
+nimbus registry sbom me/api:1.4 --format spdx-json > sbom.json
+nimbus registry trash | trash restore ID | trash empty
+nimbus registry cleanup me/api set --keep-last 10 --untagged-days 7
+nimbus registry cleanup me/api --preview | --run
+nimbus registry webhooks me/api add https://ci.example.com/hook --events push,scan
+```
 
 ## Account and settings
 
@@ -329,12 +431,20 @@ Builds an image on your Nimbus server from a local folder, pushes it to the Nimb
 ```bash
 nimbus login [--server URL]
 nimbus logout
-nimbus whoami
+nimbus whoami [--json]
 nimbus update
 nimbus uninstall [--yes]
 ```
 
-See [Get started](get-started.md#sign-in).
+See [Get started](get-started.md#sign-in). `whoami` shows who you are, the server and CLI versions, and what this sign-in can do: Files, Secrets, Buckets and Registry, each with the reason when one is missing. It also shows your storage, buckets and registry usage. A sign-in made before Buckets and Registry existed can't use them until you run `nimbus login` again.
+
+### help
+
+```bash
+nimbus help                  # every command, grouped
+nimbus help s3 cp            # one command
+nimbus s3 cp -h              # the same
+```
 
 ### Environment variables
 

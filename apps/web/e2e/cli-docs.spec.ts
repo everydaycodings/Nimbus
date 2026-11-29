@@ -37,7 +37,7 @@ test("command line docs: tabs, strip, OS switch, output, guides index, devices",
   // Reference: every command has its own entry in the contents.
   await tabs.getByRole("link", { name: "Reference" }).click()
   const toc = page.getByRole("navigation", { name: "On this page" })
-  for (const cmd of ["find", "trash", "versions", "link", "transfer", "sync --two-way", "du, quota", "registry build"])
+  for (const cmd of ["find", "trash", "versions", "link", "transfer", "sync --two-way", "du, quota", "Access keys", "registry login", "registry build and builds", "help"])
     await expect(toc.getByRole("link", { name: cmd, exact: true }).first()).toBeAttached()
   // Links between pages point at the app's pages, not the .md files.
   await expect(page.locator('a[href$=".md"], a[href*=".md#"]')).toHaveCount(0)
