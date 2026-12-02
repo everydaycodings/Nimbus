@@ -208,8 +208,9 @@ services:
     volumes:
       - clamav-db:/var/lib/clamav
       - ./services/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    # The image stays up when clamd dies (out of memory, say), so a dead clamd (a zombie) ends the container and Docker restarts it.
     healthcheck:
-      test: ["CMD-SHELL", "printf 'PING\\n' | nc -w 2 127.0.0.1 3310 | grep -q PONG"]
+      test: ["CMD-SHELL", "printf 'PING\\n' | nc -w 2 127.0.0.1 3310 | grep -q PONG && exit 0; grep -l '^Name:.clamd' /proc/[0-9]*/status | xargs -r grep -q '^State:.Z' && kill 1; exit 1"]
       interval: 30s
       retries: 3
       start_period: 300s
